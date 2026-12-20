@@ -1,0 +1,9 @@
+node_modules/
+.superpowers/
+*.db
+*.db-wal
+*.db-shm
+relay-server
+android/.gradle/
+android/**/build/
+data/
