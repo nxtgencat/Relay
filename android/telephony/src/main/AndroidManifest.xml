@@ -1,8 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- M3 Task 3: declared now; the runtime permission request UI is M4.
-         RECEIVE_SMS arrives with the Task 4 receivers. -->
+    <!-- Telephony permissions (wire Android freezes). The runtime
+         permission-request UI is M4; RECEIVE_BOOT_COMPLETED is used by
+         the minimal BootReceiver stub (real FGS restart is M4). -->
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <application>
+        <!-- Inbound SMS: exported=true, guarded by BROADCAST_SMS (wire freeze). -->
+        <receiver
+            android:name="app.relay.sms.telephony.SmsReceivedReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="1000">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Per-part radio callbacks: explicit PendingIntents only. -->
+        <receiver
+            android:name="app.relay.sms.telephony.SentResultReceiver"
+            android:exported="false" />
+        <receiver
+            android:name="app.relay.sms.telephony.DeliveryResultReceiver"
+            android:exported="false" />
+
+        <!-- Minimal boot stub (M4: real FGS restart). -->
+        <receiver
+            android:name="app.relay.sms.telephony.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
 </manifest>

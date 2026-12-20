@@ -50,6 +50,9 @@ sealed interface SendOutcome {
 
     /** Sent-result callback reported OK for every part. */
     data class SentRecorded(val partCount: Int) : SendOutcome
+
+    /** Delivery-result callback reported OK for one part. */
+    data class DeliveredRecorded(val partCount: Int) : SendOutcome
 }
 
 /**
@@ -69,7 +72,7 @@ sealed interface SendOutcome {
  * 5. marker transaction commits BEFORE any radio call; an existing marker
  *    -> uplink `duplicate_skip`, radio untouched;
  * 6. `divideMessage` + per-part explicit PendingIntents (unique
- *    `relay://sent/<msgId>/<part>` data URIs, FLAG_IMMUTABLE) -> radio;
+ *    `relay://sent/<msgId>/<part>/<partCount>` data URIs, FLAG_IMMUTABLE) -> radio;
  * 7. synchronous exceptions are mapped by [ErrorMap]: retryable resets the
  *    marker (row deleted so a re-claim can retry) and reports failed,
  *    terminal keeps the marker and reports failed.
@@ -181,15 +184,105 @@ class SmsSender(
         return failAfterRadio(msg, ErrorMap.mapSentResult(resultCode), partCount = count)
     }
 
+    /**
+     * Per-part sent-result callback used by the Task 4 receivers. The
+     * PendingIntent only carries msgId + part (+ part count in the data
+     * URI), never the claimed message, so this id-based entry point exists
+     * alongside [onSentResult] (kept for the aggregated T3 tests): it
+     * reports exactly one part — `Activity.RESULT_OK` records a `sent`
+     * uplink part `"ok"` and marks the marker `sent`; any other code goes
+     * through [ErrorMap.mapSentResult] with the same retryable-reset /
+     * terminal-keeps-marker / `LIMIT_EXCEEDED` pause handling. The server
+     * aggregates parts by index (wire Round-2), so per-part rows compose.
+     */
+    suspend fun onSentResultPart(
+        messageId: String,
+        part: Int,
+        partCount: Int,
+        resultCode: Int,
+    ): SendOutcome {
+        val count = partCount.coerceAtLeast(part + 1)
+        if (resultCode == Activity.RESULT_OK) {
+            markerRepository.setMarkerState(messageId, MarkerState.SENT)
+            enqueueReportById(
+                messageId,
+                UplinkKind.SENT,
+                parts = listOf(ReportPart(index = part, result = "ok")),
+                partCount = count,
+            )
+            return SendOutcome.SentRecorded(partCount = count)
+        }
+        return failAfterRadioById(
+            messageId,
+            ErrorMap.mapSentResult(resultCode),
+            partIndices = listOf(part),
+            partCount = count,
+        )
+    }
+
+    /**
+     * Per-part delivery-result callback used by the Task 4 receivers.
+     * `Activity.RESULT_OK` records a `delivered` uplink part `"ok"` and
+     * marks the marker `delivered`; any other code reports `failed` with
+     * the mapped [errorCode] extra when present, else terminal
+     * `RADIO_UNKNOWN`. Callers must NOT pass delivery `RESULT_CANCELED`
+     * here — the receiver ignores it (Round-3: dimension stays incomplete,
+     * no row). Delivery extras (`pdu`) are never consulted.
+     */
+    suspend fun onDeliveryResultPart(
+        messageId: String,
+        part: Int,
+        partCount: Int,
+        resultCode: Int,
+        errorCode: Int? = null,
+    ): SendOutcome {
+        val count = partCount.coerceAtLeast(part + 1)
+        if (resultCode == Activity.RESULT_OK) {
+            markerRepository.setMarkerState(messageId, MarkerState.DELIVERED)
+            enqueueReportById(
+                messageId,
+                UplinkKind.DELIVERED,
+                parts = listOf(ReportPart(index = part, result = "ok")),
+                partCount = count,
+            )
+            return SendOutcome.DeliveredRecorded(partCount = count)
+        }
+        val mapped = errorCode?.let { ErrorMap.mapSentResult(it) }
+            ?: MappedError(WireErrorCodes.RADIO_UNKNOWN, retryable = false)
+        return failAfterRadioById(
+            messageId,
+            mapped,
+            partIndices = listOf(part),
+            partCount = count,
+        )
+    }
+
     /** Shared failure tail: pause trip, retryable marker reset, failed uplink. */
     private suspend fun failAfterRadio(
         msg: ClaimedMessage,
         mapped: MappedError,
         partCount: Int,
     ): SendOutcome.Failed {
+        val count = partCount.coerceAtLeast(1)
+        return failAfterRadioById(
+            msg.id,
+            mapped,
+            partIndices = (0 until count).toList(),
+            partCount = count,
+        )
+    }
+
+    /** Id-based failure tail shared by the aggregated and per-part callback paths. */
+    private suspend fun failAfterRadioById(
+        messageId: String,
+        mapped: MappedError,
+        partIndices: List<Int>,
+        partCount: Int,
+    ): SendOutcome.Failed {
         if (mapped.pauseRequired) pauseGate.trip()
-        if (mapped.retryable) markerRepository.resetMarker(msg.id)
-        enqueueFailed(msg, mapped.code, partCount = partCount)
+        if (mapped.retryable) markerRepository.resetMarker(messageId)
+        val failedParts = partIndices.map { index -> ReportPart(index = index, result = mapped.code) }
+        enqueueReportById(messageId, UplinkKind.FAILED, parts = failedParts, partCount = partCount)
         return SendOutcome.Failed(mapped)
     }
 
@@ -208,10 +301,17 @@ class SmsSender(
         kind: UplinkKind,
         parts: List<ReportPart>,
         partCount: Int,
+    ) = enqueueReportById(msg.id, kind, parts, partCount)
+
+    private suspend fun enqueueReportById(
+        messageId: String,
+        kind: UplinkKind,
+        parts: List<ReportPart>,
+        partCount: Int,
     ) {
         val at = clock()
         val payload = ReportPayload(
-            messageId = msg.id,
+            messageId = messageId,
             event = kind.wire,
             partCount = partCount,
             parts = parts,
@@ -234,7 +334,11 @@ class SmsSender(
         val intent = Intent().apply {
             component = ComponentName(appContext.packageName, receiverClass)
             action = if (sent) ACTION_SENT_RESULT else ACTION_DELIVERY_RESULT
-            data = Uri.parse("relay://$kind/${msg.id}/$part")
+            // Third segment is the total part count (Task 4): per-part callbacks
+            // otherwise cannot report a truthful ReportPayload.part_count
+            // process-death-safely. Receivers also accept the legacy
+            // two-segment form (falls back to a derived lower bound).
+            data = Uri.parse("relay://$kind/${msg.id}/$part/$partCount")
         }
         PendingIntent.getBroadcast(
             appContext,
