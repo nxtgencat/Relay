@@ -21,7 +21,7 @@ Reading order: `../ARCHITECTURE.md` (synthesis + comparison) → this index → 
 | `units/protocol.md` | shared wire contract |
 | `flows/*.md` | 7 end-to-end flows (every entry point traced) |
 | `catalogs/api.md` `ws-events.md` `config.md` `errors.md` `data-model.md` `wire.md` | generated/reference tables; **wire.md = frozen spec resolving units conflicts** |
-| `decisions/ADR-00*.md` | 8 decision records |
+| `decisions/ADR-00*.md` | 9 decision records (ADR-009 = libs/tooling) |
 | `testing/strategy.md` | test plan incl. real-device-only list |
 | `RULEBOOK.md` | MUST/NEVER rules (R-CC-*, R-DEP-001...) |
 | `REBUILD-GUIDE.md` | milestone build order from empty repo |

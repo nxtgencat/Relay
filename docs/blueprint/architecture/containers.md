@@ -7,7 +7,7 @@ SHA: n/a (greenfield) · Prerequisites: `system-context.md`
 | Relay Server | Bun 1.5.0 single compiled binary | REST+WS API, state machine, SQLite queue, webhooks, dashboard HTML | phone (WS/HTTPS — no Google push), API clients, webhook URLs |
 | Relay Phone App | Android (Kotlin, minSdk 24, targetSdk 37) | Radio send/receive, durable outbox, FGS connection, uplink | server (outbound WS/HTTPS), carrier |
 | SQLite file (server) | WAL, single file | all server state (`DB.*` tables) | server process only |
-| Room DB (phone) | SQLite via Room 2.8.5 | outbox, markers, uplink retry queue (`DBR.*`) | phone process only |
+| Room DB (phone) | SQLite via Room (line by ADR-009 spike) | outbox, markers, uplink retry queue (`DBR.*`) | phone process only |
 
 ```mermaid
 flowchart TB

@@ -12,5 +12,5 @@ SHA: n/a (greenfield) · Prerequisites: `server-store.md`, `protocol.md` · Crit
 8. **Rules**: R-WH-001 never deliver to blocked ranges; R-WH-002 stable delivery-id across retries; R-WH-003 fresh timestamp per attempt.
 9. **Edge cases**: DNS TOCTOU, redirect → do not follow (3xx = terminal-ish per budget), huge response body discard >64KB.
 10. **Tests**: signature vectors; retry schedule fake-clock; SSRF blocklist table; redirect handling.
-11. **Rebuild notes**: drain loop via Bun.cron every 30s + immediate drain on enqueue; claim rows with lease to avoid double-send across restarts (single-process MVP: in-process lock ok, still lease).
+11. **Rebuild notes**: drain loop via 30s interval timer (Bun.cron is minute-granular, ADR-009) + immediate drain on enqueue; claim rows with lease to avoid double-send across restarts (single-process MVP: in-process lock ok, still lease).
 12. **Decisions**: ADR-005 (in ARCHITECTURE). **Source map**: TextBee webhooks [CODE], httpSMS JWT-signing (rejected: plain HMAC simpler for receivers) [CODE].

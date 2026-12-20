@@ -5,7 +5,7 @@ SHA: n/a (greenfield) · Prerequisites: `protocol.md` · Critical: CC-08
 1. **Purpose**: sole persistence layer. `bun:sqlite` [DOC §12], WAL (`PRAGMA journal_mode=WAL; synchronous=NORMAL`), one file `CFG.db_path`.
 2. **Boundaries**: no HTTP, no business rules beyond constraints/defaults. All SQL here; domains call typed functions.
 3. **Data model**: `DB.*` tables — full DDL in catalogs/data-model.md. Keys: messages PK uuid text; unique `(account_id,idempotency_key)`; unique `(device_id,dedupe_key)` inbound; indexes on `(state, scheduled_at)`, `(account_id, created_at)`.
-4. **Public interface**: repository functions per domain: `MessagesRepo`, `DevicesRepo`, `KeysRepo`, `WebhooksRepo`, `IdemRepo`, `SettingsRepo`. Transactions: `db.transaction(fn)` (sync API [DOC §12]).
+4. **Public interface**: repository functions per domain: `MessagesRepo`, `DevicesRepo`, `KeysRepo`, `WebhooksRepo`, `IdemRepo`, `SettingsRepo`. Transactions: Drizzle `bun-sqlite` driver over the single `bun:sqlite` handle (ADR-009; sync tx API [DOC §12]), repositories below own all SQL via Drizzle.
 5. **Migrations**: numbered SQL files `migrations/0001_init.sql…` embedded via `Bun.file` import attributes / compiled assets; applied on boot in tx guarded by `PRAGMA user_version`; backup `data.db.bak-<ts>` before each migration [PROPOSED].
 6. **Retention** (`EP.retention-tick`, daily Bun.cron): messages body→SHA-256 hash + phone truncation after terminal + `CFG.retention_days` (default 30); idempotency rows purge 7d post-terminal; webhook deliveries purge 90d; pairings purge expired.
 7. **Config**: `CFG.db_path`, `CFG.retention_days`.

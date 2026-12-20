@@ -8,7 +8,7 @@ Outbound guarantees [PROPOSED]:
 - Server: durable row before any notification; atomic claim (`UPDATE…RETURNING` pending→claimed).
 - Phone: marker transaction BEFORE radio call (TextBee SendMarkerStore [CODE]) ⇒ at-most-once radio send. Radio failure with certain error (no service/radio off) may retry per policy; ambiguous timeout ⇒ `unknown`, NEVER blind resend.
 - Uplink: Room `DBR.uplink_queue` + WorkManager exponential backoff, survives process death (httpSMS WorkManager-only uplink was fragile [CODE]).
-- Sweeper (30s cron): lease/TTL/timeout transitions — see catalogs/wire.md §Sweeper.
+- Sweeper (30s interval timer): lease/TTL/timeout transitions — see catalogs/wire.md §Sweeper.
 - Expiry: unclaimed past TTL ⇒ reschedule up to `CFG.max_send_attempts`, then `expired` (+webhook).
 
 Inbound: phone persists to Room queue first, uploads with dedupe key; server unique constraint (`DB.inbound_messages` dedupe_key) absorbs retries (TextBee server dedupe UNVERIFIED/absent [CODE] — we add it).

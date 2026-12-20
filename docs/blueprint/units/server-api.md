@@ -13,5 +13,5 @@ SHA: n/a (greenfield) · Prerequisites: `protocol.md`, `server-store.md`
 9. **Rules**: R-API-001 never accept credentials in query; R-API-002 validate every boundary (schema before handler); R-API-003 log redacted.
 10. **Edge cases**: malformed JSON→400; body >64KB→413; WS slow consumer→drop+rely on pull.
 11. **Tests**: contract tests per route; auth matrix (scope×route); WS claim integration.
-12. **Rebuild notes**: zero npm deps — hand-rolled validator combinators in `src/validate.ts`.
+12. **Rebuild notes**: Zod schemas (ADR-009) parsed fail-closed at boundary — no hand validator. Spec generated via zod-openapi.
 13. **Decisions**: opaque tokens vs JWT — ADR-003 (simpler revocation). **Source map**: refs TextBee auth guard [CODE], httpSMS envelope [CODE].

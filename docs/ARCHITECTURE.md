@@ -3,7 +3,7 @@
 Working title **Relay** retained (no better name found; trademark check [UNVERIFIED] open Q4).
 Full rebuild-grade blueprint: [`blueprint/INDEX.md`](blueprint/INDEX.md) · Evidence notes: `blueprint/.cache/research-*.md` (SHA-pinned, see `blueprint/META.md`).
 
-**Recommended system**: Bun 1.5.0 single-binary server (SQLite queue, REST+WS, signed webhooks, embedded dashboard) + native Kotlin Android app (Compose, Room outbox, FGS WebSocket pull-model). Pull-is-truth / push-is-doorbell; at-most-once radio via marker-before-send; required idempotency keys; QR pairing with rotatable per-device credentials. Zero npm deps server-side; zero Google-services requirement.
+**Recommended system**: Bun 1.5.0 single-binary server (SQLite queue, REST+WS, signed webhooks, embedded dashboard) + native Kotlin Android app (Compose, Room outbox, FGS WebSocket pull-model). Pull-is-truth / push-is-doorbell; at-most-once radio via marker-before-send; required idempotency keys; QR pairing with rotatable per-device credentials. Minimal verified deps server-side (Zod/Drizzle/LogTape per ADR-009, built-ins first); zero Google-services requirement.
 
 ## 1. Comparison matrix (evidence: blueprint/.cache/research-*.md, pinned SHAs in META.md)
 
@@ -25,9 +25,10 @@ Common failure modes extracted: plaintext phone secrets (×5), FCM hard lock-in,
 3. **Auth/pairing** (ADR-003): QR one-time secret + optional SAS (NectarLink ceremony adopted, frozen Ed25519 keys rejected — no rotation/multi-tenant fit); opaque rotatable device credentials + scoped API keys; argon2id passwords (`Bun.password` [DOC]). No JWT MVP.
 4. **Data** (ADR-004): `bun:sqlite` WAL, numbered migrations, queue-as-table, retention scrub-to-hash (capcom6 pattern).
 5. **API** (ADR-005): REST `/v1` + schema-generated OpenAPI; WS pub/sub for phone+dashboard; HMAC webhooks w/ SSRF pin-IP, stable delivery-id, budgeted retries. SSE rejected (second transport).
-6. **Android** (ADR-006): modules app/core/data/telephony/connection; manual DI; Room 2.8.5 + DataStore + Keystore secrets; system-service `SmsManager.createForSubscriptionId`, `FLAG_IMMUTABLE` part intents [DOC §6]; **never default SMS app** — runtime perms + `SMS_RECEIVED` permanently (accepted: API37 OTP-withholding 3h [DOC §3], no provider-write, MMS dropped).
+6. **Android** (ADR-006): modules app/core/data/telephony/connection; manual DI; Room (2.8.5/Room3 by spike, ADR-009) + DataStore + Keystore secrets; system-service `SmsManager.createForSubscriptionId`, `FLAG_IMMUTABLE` part intents [DOC §6]; **never default SMS app** — runtime perms + `SMS_RECEIVED` permanently (accepted: API37 OTP-withholding 3h [DOC §3], no provider-write, MMS dropped).
 7. **Distribution** (ADR-007): direct (GitHub/F-Droid/Obtainium + self-update) / fdroid channels only. **No Play** — Play distribution is Google and its SMS policy requires default-handler status [DOC §9]; both excluded by constraint. Q1 resolved accordingly.
 8. **Shared core** (ADR-008): none. JSON Schemas + golden fixtures both sides. Rust UniFFI dividend (one impl, two peer endpoints) evaporates for client↔server; KMP unjustified.
+9. **Libraries/tooling** (ADR-009): built-ins first, then verified picks — server: Zod, Drizzle, LogTape, zod-openapi, uqr, libphonenumber-js (Hono evaluated, rejected as unneeded); Android: OkHttp, CameraX+ZXing QR, libphonenumber-android, custom JSONL logger; tooling: Biome, ktlint, lefthook, one `ci` gate. Latest stable at install, always.
 
 ## 3. System diagram
 

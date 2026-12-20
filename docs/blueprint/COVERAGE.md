@@ -24,5 +24,7 @@ SHA: n/a (greenfield)
 ## Errors
 `ERR.validation` `ERR.unauthorized` `ERR.forbidden-scope` `ERR.not_found` `ERR.idempotency-conflict` `ERR.rate-limited` `ERR.queue-backpressure` `ERR.internal` `ERR.payload-too-large` `ERR.pairing-invalid` — catalogs/errors.md, catalogs/wire.md
 
+Counts (script-verified): 112 inventory IDs, 112 covered, 18 entry points traced — see ledger/final report for run output.
+
 ## Flows
 `FLOW.outbound-send` flows/outbound-send.md · `FLOW.inbound-receive` flows/inbound-receive.md · `FLOW.delivery-report` flows/delivery-report.md · `FLOW.pairing` flows/pairing.md · `FLOW.webhook-delivery` flows/webhook-delivery.md · `FLOW.reconnect-recovery` flows/reconnect-recovery.md · `FLOW.boot-update` flows/boot-update.md

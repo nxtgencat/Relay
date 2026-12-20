@@ -17,7 +17,7 @@ SHA: n/a (greenfield) · Evidence: blueprint units/flows + ref [CODE] + version 
 | `R-CC-04-001` | NEVER | webhook POST to private/reserved ranges; pin resolved IP |
 | `R-MSG-001` | NEVER | re-claim `sending` messages |
 | `R-NET-001` | MUST | FGS type `specialUse` (or approved `remoteMessaging`); never `dataSync` for persistence |
-| `R-GOOGLE-001` | NEVER | Google services in any build: no Firebase/FCM/Play-services/GMS-dependent libraries (user constraint 2026-12-20). Wake paths = our WS + WorkManager pull only (UnifiedPush non-Google distributor = only permitted future addition) |
+| `R-GOOGLE-001` | NEVER | Google services in any build: no Firebase/FCM/Play-services/GMS-dependent libraries (user constraint 2026-12-20). Wake paths = our WS + WorkManager pull only (UnifiedPush non-Google distributor = only permitted future addition). Sole CI exception: OSV-Scanner manifest-only queries (ADR-009) — ships in nothing |
 | `R-GOOGLE-002` | NEVER | request `ROLE_SMS` or ship default-SMS-app components (SMS_DELIVER/headless/compose providers). Permanent: runtime perms + `SMS_RECEIVED` receiver only |
 
 ## Preferred
@@ -25,9 +25,9 @@ SHA: n/a (greenfield) · Evidence: blueprint units/flows + ref [CODE] + version 
 | ID | Rule |
 |---|---|
 | `R-PREF-001` | PREFER pull-is-truth over push payloads (doorbell carries IDs only) |
-| `R-PREF-002` | PREFER `Bun.*` built-ins + zero npm deps; a dependency needs 1-sentence justification in ADR |
+| `R-PREF-002` | PREFER `Bun.*`/platform built-ins first; adopted libs per ADR-009 (Zod, Drizzle, LogTape, zod-openapi, uqr, libphonenumber* / CameraX+ZXing) each earn-its-place; new dep needs ADR line. Versions: latest stable at install via CLI, never hand-pinned old |
 | `R-PREF-003` | PREFER system-service SmsManager `.createForSubscriptionId()` over any static factory |
-| `R-PREF-004` | PREFER Room 2.8.5 line over Room3 until migration path proven |
+| `R-PREF-004` | Room line by milestone-0 spike (ADR-009): Room3 if proven on Kotlin 2.5/SDK37, else Room 2.8.5 with logged exit condition — no time-based deferral |
 
 ## Anti-patterns (seen in refs → correct alternative)
 

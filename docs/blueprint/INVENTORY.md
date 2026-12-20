@@ -30,12 +30,12 @@ SHA: n/a (greenfield) · Full traceability in COVERAGE.md.
 - `EP.heartbeat` — periodic/FGS heartbeat + presence
 - `EP.boot` — BOOT_COMPLETED / MY_PACKAGE_REPLACED restart
 - `EP.workmanager` — WorkManager pull/uplink-retry jobs
-- `EP.webhook-tick` — scheduler delivers due webhooks (Bun.cron + on-drain)
+- `EP.webhook-tick` — scheduler delivers due webhooks (30s interval timer + on-drain)
 - `EP.retention-tick` — scheduler scrubs/expires old content
 - `EP.health` — GET /healthz (liveness/readiness)
 - `EP.dashboard` — browser dashboard session (send test SMS, views)
 - `EP.self-update` — direct-flavor update check/install
-- `EP.sweeper-tick` — 30s cron: lease expiry, timeouts, TTL, scheduled doorbell
+- `EP.sweeper-tick` — 30s interval timer: lease expiry, timeouts, TTL, scheduled doorbell
 
 ## Public APIs (REST)
 

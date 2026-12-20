@@ -5,7 +5,7 @@ SHA: n/a (greenfield) · Resolves blind dry-run DOC-BUGs; units/ADRs subordinate
 ## Conventions
 - JSON: canonical form for fingerprint = recursive key-sort, no whitespace, UTF-8. Idempotency-Key: 8–128 printable ASCII (0x21–0x7E). Success codes per table; errors `ERR.*` (catalogs/errors.md, +`ERR.payload-too-large` 413 body>64KB, +`ERR.pairing-invalid` 401 unified expired/used/wrong).
 - Timestamps: epoch-ms ints (exception: webhook signature `t` = unix **seconds**, below).
-- Phone numbers: E.164; server zero-dep validator `^\+[1-9]\d{7,14}$`; phone normalizes via libphonenumber (≥9.0) before send.
+- Phone numbers: E.164; server validates via libphonenumber-js (`max` metadata, ADR-009) with cheap regex pre-check `^\+[1-9]\d{7,14}$`; phone normalizes via libphonenumber-android before send.
 - `subscription_ref`: string `"default"` | `"slot:<0..3>"` | `"sub:<id>"`. Precedence slot > sub > default. Server validates slot against device SIM inventory from last heartbeat; stale/unknown → 400 validation_failed. Phone fallback: `SubscriptionManager.getDefaultSmsSubscriptionId()`; none → report failed `no_sim`.
 - Attempts: incremented on lease-expiry reclaim, NOT on claim. `attempts ≥ CFG.max_send_attempts` + TTL passed → expired. Per-message `ttl_seconds` (60..604800) overrides `CFG.message_ttl_seconds`; expiry clock starts at created_at; `scheduled_at` must be ≤ created+7d and expiry ≥ scheduled_at+60s else 400.
 
@@ -35,8 +35,8 @@ Opposite-direction SAS (older text): SAS is **mandatory**, phone displays code, 
 
 Add to UNIT.server-messages: `pending→expired` (sweeper: TTL passed && attempts≥max), `sent→delivered`, `sending→delivered` (allowed, sent_at null), late `sent` after delivered → event only no state change, `unknown→expired` (sweeper after 7d), `unknown→cancelled` **not allowed** (operator resolves radio question first), pre-radio `failed`: none (only expired/cancelled from pending/claimed).
 
-## Sweeper (`EP.sweeper-tick`, Bun.cron 30s)
-Lease expiry claimed→pending/expired; `sending` timeout 10m→unknown; `unknown` 7d→expired; pending TTL→expired per above; scheduled_at reached → doorbell push. Webhook drain cron 30s separate. Columns added: `DB.messages.claimed_by,claimed_at,lease_expires_at,parts_json`; `DB.webhook_deliveries.status(pending|claimed|delivered|dead),lease_expires_at`.
+## Sweeper (`EP.sweeper-tick`, 30s interval timer — Bun.cron is minute-granular, ADR-009)
+Lease expiry claimed→pending/expired; `sending` timeout 10m→unknown; `unknown` 7d→expired; pending TTL→expired per above; scheduled_at reached → doorbell push. Webhook drain interval-timer 30s separate. Columns added: `DB.messages.claimed_by,claimed_at,lease_expires_at,parts_json`; `DB.webhook_deliveries.status(pending|claimed|delivered|dead),lease_expires_at`.
 
 ## Idempotency storage (single source)
 `DB.idempotency_keys` ONLY (drop `DB.messages.idempotency_key`). Row inserted inflight at send; fingerprint=SHA256(method+" "+path+"\n"+canonical(body)); on terminal transition set `expires_at=now+7d`; sweeper purges expired rows; replay after purge = new message (documented).

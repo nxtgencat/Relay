@@ -45,8 +45,11 @@ Also applied: `engineering-rulebook` (stack/architecture rules). Conflicts: miss
 | Kotlin (+Compose compiler plugin, bundled since 2.0) | 2.5.0 |
 | compileSdk / targetSdk / minSdk | 37 / 37 (Play floor 36 from 2026-08-31) / 24 |
 | Bun | 1.5.0 (2026-12-18) |
-| AndroidX | core 1.20.0 · activity-compose 1.13.1 · Compose BOM 2026.12.00 · Material3 1.5.0 · Room 2.8.5 · DataStore 1.3.0 · WorkManager 2.12.0 · Navigation 2.10.2 · Lifecycle 2.11.1 |
+| AndroidX | core 1.20.0 · activity-compose 1.13.1 · Compose BOM 2026.12.00 · Material3 1.5.0 · Room 2.8.5/Room3 3.0.3 (spike decides, ADR-009) · DataStore 1.3.0 · WorkManager 2.12.0 · Navigation 2.10.2 · Lifecycle 2.11.1 |
 | OkHttp / kotlinx-serialization / coroutines | 5.5.1 / 1.13.0 / 1.11.0 |
+| Server libs (verified Dec 2026, ADR-009) | Zod 4.6.7 · zod-openapi 6.0.3 · Drizzle 0.45.4 (+kit 0.31.11 dev) · LogTape 2.4.3 · uqr 0.1.3 · libphonenumber-js 1.13.19 |
+| Android libs (verified Dec 2026, ADR-009) | CameraX 1.7.0 · ZXing core 3.6.0 · libphonenumber-android 9.0.40 · Robolectric 4.18.1 · Turbine 1.2.1 |
+| Tooling (verified Dec 2026, ADR-009) | Biome 2.6.11 · lefthook 2.3.3 · ktlint 2.0.0 · k6 v2.4.0 · VitePress 1.6.4 |
 
 ## Glossary (repo vocabulary, used throughout)
 

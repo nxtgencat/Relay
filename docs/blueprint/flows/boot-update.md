@@ -3,7 +3,7 @@
 SHA: n/a (greenfield) · Entry points: `EP.boot`, `EP.self-update`, `EP.health`, `EP.retention-tick` · Concern: CC-06, CC-08
 
 `EP.retention-tick`: daily Bun.cron job (UNIT.server-store §6) scrubs bodies → hashes post-retention and purges expired idempotency/pairing rows; runs inside server process, no external effect.
-`EP.sweeper-tick`: 30s Bun.cron (wire.md §Sweeper) — lease expiry, sending-timeout→unknown, TTL expiry, scheduled doorbell.
+`EP.sweeper-tick`: 30s interval timer (wire.md §Sweeper; Bun.cron ≥1min only, ADR-009) — lease expiry, sending-timeout→unknown, TTL expiry, scheduled doorbell.
 
 Boot: BOOT_COMPLETED/MY_PACKAGE_REPLACED receiver → start FGS if allowed else expedited WorkManager pull + reconnect (UNIT.android-connection §7, [UNVERIFIED] on-device check milestone 4). Retry schedules persist in Room/WorkManager (survive reboot).
 

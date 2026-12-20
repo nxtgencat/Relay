@@ -4,7 +4,7 @@ SHA: n/a (greenfield)
 
 | Milestone | Build | Docs | Done when |
 |---|---|---|---|
-| 0 | Repo skeleton: `protocol/v1/` schemas + golden fixtures; server tsconfig; Android gradle (AGP 9.5.3, Kotlin 2.5.0, SDK 37/37/24) | units/protocol.md, META versions | fixtures validate both sides (stub) |
+| 0 | Repo skeleton + spikes: `protocol/v1/` schemas + golden fixtures; server tsconfig; Android gradle (AGP 9.5.3, Kotlin 2.5.0, SDK 37/37/24). Spikes (ADR-009): TS-latest×drizzle-kit peers, Scalar/libphonenumber `--compile` embedding, Room2-vs-Room3 (newer stable wins if passes), Robolectric API-37 shadows, ktlint-vs-Kotlin-2.5 grammar | units/protocol.md, META versions, ADR-009 | fixtures validate both sides (stub); spike results recorded in ADR-009 addendum |
 | 1 | Server store: migrations 0001.., repos, `bun test` constraint/race tests | units/server-store.md, catalogs/data-model.md | claim-race test green |
 | 2 | Server messages+devices+api (no dashboard): send/claim/report/pairing/keys; OpenAPI gen | units/server-*.md, catalogs/api.md, flows/outbound-send.md+pairing.md | curl smoke vs fake phone client |
 | 3 | Android data+telephony: Room queues/markers, SmsManager send, receivers, error map | units/android-data.md+android-telephony.md | emulator SMS send w/ marker test |
