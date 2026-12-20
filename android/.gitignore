@@ -1,0 +1,27 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+# Multi-module adaptation of the template rules: every module's build dir.
+**/build/
+# The repo-root .gitignore has a bare `data/` pattern (for the server data
+# dir) which would otherwise swallow the :data module directory. Re-include
+# the module sources only; **/build/ above still excludes build outputs.
+!data/
+!data/.gitignore
+!data/build.gradle.kts
+!data/src/
+!data/src/**
+!data/schemas/
+!data/schemas/**

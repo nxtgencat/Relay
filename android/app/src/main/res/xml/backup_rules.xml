@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Template backup_rules.xml placeholder, adapted: back up nothing on
+     pre-Android-12 (allowBackup=false in the manifest is the primary
+     switch; data_extraction_rules.xml is the Android 12+ counterpart). -->
+<full-backup-content />
