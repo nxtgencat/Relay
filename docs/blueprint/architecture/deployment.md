@@ -12,4 +12,4 @@ TLS: terminate at binary (`Bun.serve` tls options, cert/key file contents [DOC r
 
 Android distribution flavors [PROPOSED, ADR-007]: `direct` (GitHub Releases/Obtainium, self-update), `fdroid` (reproducible, no self-update). **No Play flavor, no Google services, never default SMS app** (user constraint 2026-12-20). Flavor dimension = channel(direct|fdroid) only; code shared; build asserts ban Google deps + ROLE_SMS components.
 
-Release: `bun build --compile` cross-targets linux-x64/arm64 (+musl) [DOC §12]; Android signed APK/AAB per flavor; checksums published. Reproducible build: target from day one for F-Droid (best practice, not requirement [DOC §10]).
+Release: `bun build --compile --bytecode --minify --sourcemap=linked --no-compile-autoload-dotenv --no-compile-autoload-bunfig` (deterministic binary, T6) cross-targets linux-x64/arm64 (+musl) [DOC §12]; operator config via env/`BUN_OPTIONS` only; embedded migrations/assets; Android signed APK/AAB per flavor; checksums published. Reproducible build: target from day one for F-Droid (best practice, not requirement [DOC §10]).
