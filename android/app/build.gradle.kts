@@ -114,6 +114,8 @@ dependencies {
     androidTestImplementation(libs.androidx.sqlite.framework)
     androidTestImplementation(libs.kotlinx.serialization.json)
     androidTestImplementation(libs.kotlinx.coroutines.android)
+    // RelayE2eTest (M4 Task 5) drives the host server over raw OkHttp.
+    androidTestImplementation(libs.okhttp)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)
