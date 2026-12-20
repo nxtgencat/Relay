@@ -228,11 +228,44 @@ describe("realtime publish helpers", () => {
     expect(calls).toHaveLength(2);
     expect(calls[0]?.topic).toBe("device:dev_1");
     expect(calls[0]?.compress).toBe(false);
-    expect(JSON.parse(calls[0]?.data ?? "{}")).toMatchObject({
-      type: "message.doorbell",
+    // Wire envelope (catalogs/ws-events.md): {v:1, type, ...} and the
+    // doorbell type is the frozen `messages.available`, mapped at the
+    // realtime boundary from the services' internal `message.doorbell`.
+    expect(JSON.parse(calls[0]?.data ?? "{}")).toEqual({
+      v: 1,
+      type: "messages.available",
+      message_id: "msg_1",
     });
     expect(calls[1]?.topic).toBe("account:acc_primary");
     expect(calls[1]?.compress).toBeUndefined();
+    expect(JSON.parse(calls[1]?.data ?? "{}")).toEqual({
+      v: 1,
+      type: "message.updated",
+      message: { id: "msg_1" },
+    });
+  });
+
+  test("v:1 envelope wrap is idempotent (no double-wrap)", () => {
+    const calls: { topic: string; data: string; compress?: boolean }[] = [];
+    const fakeServer = {
+      publish(topic: string, data: string, compress?: boolean): number {
+        calls.push({ topic, data, compress });
+        return 1;
+      },
+    };
+    const realtime = createRealtime(() => fakeServer);
+    realtime.publishToDevice("dev_1", {
+      v: 1,
+      type: "messages.available",
+      ids: ["msg_1"],
+    });
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(calls[0]?.data ?? "{}")).toEqual({
+      v: 1,
+      type: "messages.available",
+      ids: ["msg_1"],
+    });
+    expect(calls[0]?.compress).toBe(false);
   });
 
   test("no server bound -> publish is a safe no-op", () => {
@@ -1205,7 +1238,23 @@ describe("websocket endpoints", () => {
       });
       await Bun.sleep(200);
       ws.close();
-      expect(frames.some((f) => f.includes("message.doorbell"))).toBe(true);
+      // Frozen wire frame: {v:1, type:"messages.available", ...}.
+      expect(
+        frames.some((f) => {
+          try {
+            const parsed: unknown = JSON.parse(f);
+            return (
+              typeof parsed === "object" &&
+              parsed !== null &&
+              (parsed as Record<string, unknown>)["v"] === 1 &&
+              (parsed as Record<string, unknown>)["type"] ===
+                "messages.available"
+            );
+          } catch {
+            return false;
+          }
+        }),
+      ).toBe(true);
     } finally {
       await server.stop(true);
     }

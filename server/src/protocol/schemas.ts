@@ -504,21 +504,27 @@ export const authStatusResponseSchema = z
   .meta({ id: "AuthStatusResponse" });
 
 // ------------------------------------------------------------ WS frame shapes
+// Frozen wire envelope (catalogs/ws-events.md): {v:1, type, ...}. The
+// realtime layer adds `v` and maps the internal `message.doorbell` type
+// to the wire `messages.available` at the publish boundary.
 
 /** Doorbell frame published to device topics (catalogs/ws-events.md). */
 export const doorbellFrameSchema = z.strictObject({
-  type: z.literal("message.doorbell"),
+  v: z.literal(1),
+  type: z.literal("messages.available"),
   message_id: z.string(),
   account_id: z.string(),
   message: messageDtoSchema,
 });
 
 export const messageUpdatedFrameSchema = z.strictObject({
+  v: z.literal(1),
   type: z.literal("message.updated"),
   message: messageDtoSchema,
 });
 
 export const devicePresenceFrameSchema = z.strictObject({
+  v: z.literal(1),
   type: z.literal("device.presence"),
   device_id: z.string(),
   online: z.boolean(),
