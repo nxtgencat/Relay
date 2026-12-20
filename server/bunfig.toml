@@ -1,0 +1,2 @@
+# Bun project config. Defaults are used intentionally (bun check/lint/fmt
+# built-ins, bun test); add sections only when a deviation is needed.
