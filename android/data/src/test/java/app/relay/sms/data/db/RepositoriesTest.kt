@@ -144,6 +144,19 @@ class RepositoriesTest {
     }
 
     @Test
+    fun inbound_bumpIncrementsAttemptsAndReschedules() = runTest {
+        val repo = InboundQueueRepository(db) { 0L }
+        assertTrue(repo.enqueue("dedupe_bump", """{"body":"x"}""", nextAt = 1L))
+        assertTrue(repo.bump("dedupe_bump", nextAt = 5_000L))
+
+        assertEquals(emptyList<String>(), repo.due(now = 1_000L, limit = 10).map { it.dedupeKey })
+        val row = repo.due(now = 5_000L, limit = 10).single()
+        assertEquals(1, row.attempts)
+        assertEquals(5_000L, row.nextAt)
+        assertFalse(repo.bump("dedupe_missing", nextAt = 1L))
+    }
+
+    @Test
     fun outbox_putListDeleteInClaimOrder() = runTest {
         val repo = OutboxRepository(db) { 9_000L }
         repo.put("msg_b", "b", claimedAt = 200L)

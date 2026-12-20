@@ -5,12 +5,15 @@ import androidx.test.core.app.ApplicationProvider
 import app.relay.sms.core.ClaimedMessage
 import app.relay.sms.core.SubscriptionRef
 import app.relay.sms.core.WireErrorCodes
+import app.relay.sms.connection.sync.SyncResult
+import app.relay.sms.connection.sync.SyncTrigger
 import app.relay.sms.data.prefs.SecretStore
 import app.relay.sms.telephony.SendOutcome
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -110,6 +113,22 @@ class AppContainerTest {
         val rows = container.uplinkQueueRepository.forMessage(expired.id)
         assertEquals(1, rows.size)
         assertTrue(rows.single().payloadJson.contains(WireErrorCodes.ABORTED_LOCAL))
+    }
+
+    @Test
+    fun syncEngine_lazySingletonAndUnpairedSyncFailsCleanly() = runBlocking {
+        val container = container()
+        container.prefsStore.setServerUrl(null)
+        container.prefsStore.setCredentialEnc(null)
+        container.prefsStore.setDeviceId(null)
+
+        val engine = container.syncEngine
+        assertSame(engine, container.syncEngine)
+
+        // No server URL configured: typed failure, never a crash, and the
+        // unpaired run must not wipe anything (there is nothing to wipe).
+        val result = engine.syncNow(SyncTrigger.MANUAL)
+        assertTrue(result is SyncResult.Failed)
     }
 
     @Test

@@ -32,6 +32,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":data"))
+    implementation(project(":telephony"))
 
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
@@ -41,6 +42,8 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.mockwebserver)
+    testImplementation(libs.androidx.room3.runtime)
+    testImplementation(libs.androidx.sqlite.framework)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
 }

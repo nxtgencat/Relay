@@ -2,4 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Heartbeat SIM inventory (SubscriptionManager active list); also
+         declared by :telephony — merged duplicates are harmless. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 </manifest>

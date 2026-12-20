@@ -107,6 +107,10 @@ class InboundQueueRepository(
 
     suspend fun delete(dedupeKey: String): Boolean =
         database.inboundDao().delete(dedupeKey) > 0
+
+    /** Failure backoff: bumps attempts and reschedules [dedupeKey] to [nextAt]. */
+    suspend fun bump(dedupeKey: String, nextAt: Long): Boolean =
+        database.inboundDao().incrementAttempts(dedupeKey, nextAt) > 0
 }
 
 /** Durable device reports (uplink) awaiting upload, in (next_at, id) drain order. */
