@@ -1,6 +1,13 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.room3)
+}
+
+// Room3 exported schemas: KSP writes schemas/<db>/1.json under build/, the
+// room3 Gradle plugin copies it to schemas/ in the repo (committed).
+room3 {
+    schemaDirectory("$projectDir/schemas")
 }
 
 android {
