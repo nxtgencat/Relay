@@ -237,3 +237,38 @@ Deviations (minimal, deliberate):
   dependencies (no pairing UI in T1; applying unused deps now is dead
   weight). WorkManager, OkHttp, serialization, DataStore, coroutines are
   applied in `:app`/`:data` where M4 will use them.
+
+## Emulator smoke (M3 Task 5)
+
+Headless AVD verified on this machine (no sudo):
+
+- Packages: `emulator` 37.3.10 + `system-images;android-37.0;google_apis;x86_64`
+  rev 8 (the exact `system-images;android-37;...` id does not exist in the
+  repository listing — same 37.0/37.1 minor-level split as the T1 platform
+  note above; 37.0 google_apis x86_64 matches targetSdk 37). Installed via
+  `sdkmanager` into `~/android-sdk`; AVD `relay-m3` (pixel_6 profile)
+  created with `avdmanager`, stored in `~/.android/avd/relay-m3.avd`.
+- KVM: `/dev/kvm` is `root:kvm 0660` and this user is not in the `kvm`
+  group, but an ACL (`user:nxtgencat:rw-`, per `getfacl`) grants access, so
+  the emulator boots with hardware acceleration. Boot command:
+  `emulator -avd relay-m3 -no-window -no-audio -no-snapshot -gpu swiftshader_indirect`;
+  `sys.boot_completed=1` after ~115 s (API 37 / Android 17).
+- Instrumented smoke (`:app:connectedDirectDebugAndroidTest`, 7 tests, all
+  green on the AVD): MainActivity launches and renders; production file DB
+  (all DBR.* tables) + in-memory DB round-trip; `SecretStore` against the
+  REAL AndroidKeystore (seal/unseal + tamper=null) — this closes Task 2's
+  Robolectric seam caveat; injected SMS lands in `inbound_queue` with a
+  64-hex dedupe_key.
+- SMS injection ordering trap (found by failure, then broadcast-history +
+  pulled-DB verification): `adb shell pm clear` leaves the package in the
+  STOPPED state, where manifest receivers receive nothing. `scripts/ci.sh`'s
+  RELAY_EMU step therefore launches MainActivity (`am start`) after
+  `pm clear` + `pm grant RECEIVE_SMS` and before `adb emu sms send
+  +15551234567 "relay-smoke-body"`; the receiver then persists the row
+  before Gradle's `install -r` (which preserves the DB) runs the polling
+  test.
+- `scripts/ci.sh` gates instrumentation on RELAY_EMU=1 + a booted emulator
+  device on adb (fails loudly if absent); default CI never runs it and
+  prints SKIPPED, never a pass. The google_apis system image exists only on
+  this dev machine for emulator testing — it is not shipped in the app
+  (no GMS artifacts; fdroid flavor unaffected; ci GMS gate still applies).

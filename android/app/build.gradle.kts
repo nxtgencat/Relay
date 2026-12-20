@@ -94,7 +94,15 @@ dependencies {
     testImplementation(libs.turbine)
 
     androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.espresso.core)
+    // Instrumented smoke (M3 Task 5) compiles against the same Room3 /
+    // serialization APIs the app uses at runtime (own :data/:core classes).
+    androidTestImplementation(libs.androidx.room3.runtime)
+    androidTestImplementation(libs.androidx.sqlite.framework)
+    androidTestImplementation(libs.kotlinx.serialization.json)
+    androidTestImplementation(libs.kotlinx.coroutines.android)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)
