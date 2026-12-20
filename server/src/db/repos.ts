@@ -1,0 +1,460 @@
+import { and, asc, desc, eq, gte, lt, lte, or } from "drizzle-orm";
+
+import type { Db } from "./client.ts";
+import {
+  accounts,
+  devices,
+  idempotencyKeys,
+  inboundMessages,
+  messageEvents,
+  messages,
+  pairings,
+  settings,
+  webhookDeliveries,
+  webhooks,
+  type AccountInsert,
+  type AccountRow,
+  type DeviceInsert,
+  type DeviceRow,
+  type Direction,
+  type IdempotencyKeyInsert,
+  type IdempotencyKeyRow,
+  type InboundMessageInsert,
+  type InboundMessageRow,
+  type MessageEventInsert,
+  type MessageEventRow,
+  type MessageInsert,
+  type MessageRow,
+  type MsgState,
+  type PairingInsert,
+  type PairingRow,
+  type WebhookDeliveryInsert,
+  type WebhookDeliveryRow,
+  type WebhookInsert,
+  type WebhookRow,
+} from "./schema/index.ts";
+
+/**
+ * Typed repositories over the Drizzle sync driver. Every function is
+ * synchronous — bun:sqlite transactions must never contain async work
+ * (plan global constraints). Services compose these inside `db.transaction`
+ * (pass the tx as the `db` argument where a `DbOrTx` is accepted); the
+ * state-transition helper below owns its own BEGIN IMMEDIATE transaction
+ * so a transition and its audit event commit or roll back together.
+ */
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+export type DbOrTx = Db | Tx;
+
+export type {
+  AccountInsert,
+  AccountRow,
+  DeviceInsert,
+  DeviceRow,
+  IdempotencyKeyInsert,
+  IdempotencyKeyRow,
+  InboundMessageInsert,
+  InboundMessageRow,
+  MessageEventInsert,
+  MessageEventRow,
+  MessageInsert,
+  MessageRow,
+  PairingInsert,
+  PairingRow,
+  WebhookDeliveryInsert,
+  WebhookDeliveryRow,
+  WebhookInsert,
+  WebhookRow,
+};
+
+// ---------------------------------------------------------------- accounts
+
+export function insertAccount(db: DbOrTx, row: AccountInsert): AccountRow {
+  return db.insert(accounts).values(row).returning().get();
+}
+
+export function getAccount(db: DbOrTx, id: string): AccountRow | undefined {
+  return db.select().from(accounts).where(eq(accounts.id, id)).get();
+}
+
+// ----------------------------------------------------------------- devices
+
+export function insertDevice(db: DbOrTx, row: DeviceInsert): DeviceRow {
+  return db.insert(devices).values(row).returning().get();
+}
+
+export function getDevice(db: DbOrTx, id: string): DeviceRow | undefined {
+  return db.select().from(devices).where(eq(devices.id, id)).get();
+}
+
+/** Auth lookup by credential hash; revoked devices have credential_hash NULL. */
+export function getDeviceByCredentialHash(
+  db: DbOrTx,
+  credentialHash: string,
+): DeviceRow | undefined {
+  return db
+    .select()
+    .from(devices)
+    .where(eq(devices.credentialHash, credentialHash))
+    .get();
+}
+
+export function updateDevice(
+  db: DbOrTx,
+  id: string,
+  patch: Partial<Omit<DeviceRow, "id">>,
+): DeviceRow | undefined {
+  return db
+    .update(devices)
+    .set(patch)
+    .where(eq(devices.id, id))
+    .returning()
+    .get();
+}
+
+// ---------------------------------------------------------------- pairings
+
+export function insertPairing(db: DbOrTx, row: PairingInsert): PairingRow {
+  return db.insert(pairings).values(row).returning().get();
+}
+
+export function getPairing(db: DbOrTx, id: string): PairingRow | undefined {
+  return db.select().from(pairings).where(eq(pairings.id, id)).get();
+}
+
+export function updatePairing(
+  db: DbOrTx,
+  id: string,
+  patch: Partial<Omit<PairingRow, "id">>,
+): PairingRow | undefined {
+  return db
+    .update(pairings)
+    .set(patch)
+    .where(eq(pairings.id, id))
+    .returning()
+    .get();
+}
+
+export function deletePairing(db: DbOrTx, id: string): void {
+  db.delete(pairings).where(eq(pairings.id, id)).run();
+}
+
+// ---------------------------------------------------------------- messages
+
+export function insertMessage(db: DbOrTx, row: MessageInsert): MessageRow {
+  return db.insert(messages).values(row).returning().get();
+}
+
+export function getMessage(db: DbOrTx, id: string): MessageRow | undefined {
+  return db.select().from(messages).where(eq(messages.id, id)).get();
+}
+
+export interface ListMessagesFilter {
+  readonly accountId: string;
+  readonly state?: MsgState;
+  readonly direction?: Direction;
+  readonly deviceId?: string;
+  readonly fromTs?: number;
+  readonly toTs?: number;
+  /** Page size (repository trusts the route/service bound, max 200). */
+  readonly limit: number;
+  /** Keyset cursor: rows strictly older than (createdAt, id), DESC order. */
+  readonly cursor?: { readonly createdAt: number; readonly id: string };
+}
+
+export interface ListMessagesResult {
+  readonly items: MessageRow[];
+  readonly nextCursor: {
+    readonly createdAt: number;
+    readonly id: string;
+  } | null;
+}
+
+/** Keyset list, newest first (`created_at DESC, id DESC`). */
+export function listMessages(
+  db: DbOrTx,
+  filter: ListMessagesFilter,
+): ListMessagesResult {
+  const conditions = [eq(messages.accountId, filter.accountId)];
+  if (filter.state !== undefined) {
+    conditions.push(eq(messages.state, filter.state));
+  }
+  if (filter.direction !== undefined) {
+    conditions.push(eq(messages.direction, filter.direction));
+  }
+  if (filter.deviceId !== undefined) {
+    conditions.push(eq(messages.deviceId, filter.deviceId));
+  }
+  if (filter.fromTs !== undefined) {
+    conditions.push(gte(messages.createdAt, filter.fromTs));
+  }
+  if (filter.toTs !== undefined) {
+    conditions.push(lte(messages.createdAt, filter.toTs));
+  }
+  if (filter.cursor !== undefined) {
+    const { createdAt, id } = filter.cursor;
+    const cursorCondition = or(
+      lt(messages.createdAt, createdAt),
+      and(eq(messages.createdAt, createdAt), lt(messages.id, id)),
+    );
+    if (cursorCondition !== undefined) {
+      conditions.push(cursorCondition);
+    }
+  }
+  const rows = db
+    .select()
+    .from(messages)
+    .where(and(...conditions))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .limit(filter.limit + 1)
+    .all();
+  const items = rows.slice(0, filter.limit);
+  const last = items[items.length - 1];
+  const nextCursor =
+    rows.length > filter.limit && last !== undefined
+      ? { createdAt: last.createdAt, id: last.id }
+      : null;
+  return { items, nextCursor };
+}
+
+export function insertMessageEvent(
+  db: DbOrTx,
+  row: MessageEventInsert,
+): MessageEventRow {
+  return db.insert(messageEvents).values(row).returning().get();
+}
+
+/** Events for a message, oldest first (sweeper entry-time lookups read these). */
+export function listMessageEvents(
+  db: DbOrTx,
+  messageId: string,
+): MessageEventRow[] {
+  return db
+    .select()
+    .from(messageEvents)
+    .where(eq(messageEvents.messageId, messageId))
+    .orderBy(asc(messageEvents.at), asc(messageEvents.id))
+    .all();
+}
+
+export interface TransitionInput {
+  readonly messageId: string;
+  readonly eventId: string;
+  readonly toState: MsgState;
+  readonly reason: string;
+  /** Epoch-ms of the transition; also written to `updated_at`. */
+  readonly at: number;
+  /** Column changes applied alongside the state (lease, parts, timestamps…). */
+  readonly changes?: Partial<
+    Pick<
+      MessageRow,
+      | "deviceId"
+      | "body"
+      | "bodyHash"
+      | "subscriptionRef"
+      | "scheduledAt"
+      | "expiresAt"
+      | "attempts"
+      | "claimedBy"
+      | "claimedAt"
+      | "leaseExpiresAt"
+      | "partsJson"
+      | "sentAt"
+      | "deliveredAt"
+      | "errorCode"
+      | "receivedAt"
+    >
+  >;
+}
+
+/**
+ * Apply a message transition and insert its `message_events` audit row in
+ * the same BEGIN IMMEDIATE transaction (plan: transition + event in one tx).
+ * Throws when the message does not exist; callers map that to 404. Legality
+ * of the transition itself is the domain state machine's job (Task 3).
+ */
+export function txWithEvent(db: Db, input: TransitionInput): MessageRow {
+  return db.transaction(
+    (tx) => {
+      const current = tx
+        .select()
+        .from(messages)
+        .where(eq(messages.id, input.messageId))
+        .get();
+      if (current === undefined) {
+        throw new Error(`message not found: ${input.messageId}`);
+      }
+      const updated = tx
+        .update(messages)
+        .set({ ...input.changes, state: input.toState, updatedAt: input.at })
+        .where(eq(messages.id, input.messageId))
+        .returning()
+        .get();
+      tx.insert(messageEvents)
+        .values({
+          id: input.eventId,
+          messageId: input.messageId,
+          fromState: current.state,
+          toState: input.toState,
+          reason: input.reason,
+          at: input.at,
+        })
+        .run();
+      return updated;
+    },
+    { behavior: "immediate" },
+  );
+}
+
+/** Plan wording alias: updateState with its event row in the same tx. */
+export const updateMessageState = txWithEvent;
+
+// --------------------------------------------------------- inbound messages
+
+export function insertInboundMessage(
+  db: DbOrTx,
+  row: InboundMessageInsert,
+): InboundMessageRow {
+  return db.insert(inboundMessages).values(row).returning().get();
+}
+
+export function getInboundByDedupe(
+  db: DbOrTx,
+  deviceId: string,
+  dedupeKey: string,
+): InboundMessageRow | undefined {
+  return db
+    .select()
+    .from(inboundMessages)
+    .where(
+      and(
+        eq(inboundMessages.deviceId, deviceId),
+        eq(inboundMessages.dedupeKey, dedupeKey),
+      ),
+    )
+    .get();
+}
+
+// -------------------------------------------------------------- idempotency
+
+export function insertIdempotencyKey(
+  db: DbOrTx,
+  row: IdempotencyKeyInsert,
+): IdempotencyKeyRow {
+  return db.insert(idempotencyKeys).values(row).returning().get();
+}
+
+export function getIdempotencyKey(
+  db: DbOrTx,
+  accountId: string,
+  key: string,
+): IdempotencyKeyRow | undefined {
+  return db
+    .select()
+    .from(idempotencyKeys)
+    .where(
+      and(
+        eq(idempotencyKeys.accountId, accountId),
+        eq(idempotencyKeys.key, key),
+      ),
+    )
+    .get();
+}
+
+export type IdempotencyPatch = Partial<
+  Pick<
+    IdempotencyKeyRow,
+    "fingerprint" | "messageId" | "batchId" | "responseJson" | "expiresAt"
+  >
+>;
+
+export function updateIdempotencyKey(
+  db: DbOrTx,
+  accountId: string,
+  key: string,
+  patch: IdempotencyPatch,
+): IdempotencyKeyRow | undefined {
+  return db
+    .update(idempotencyKeys)
+    .set(patch)
+    .where(
+      and(
+        eq(idempotencyKeys.accountId, accountId),
+        eq(idempotencyKeys.key, key),
+      ),
+    )
+    .returning()
+    .get();
+}
+
+/** Sweeper purge: delete idempotency rows whose replay window has ended. */
+export function purgeExpiredIdempotencyKeys(db: DbOrTx, now: number): number {
+  return db
+    .delete(idempotencyKeys)
+    .where(lte(idempotencyKeys.expiresAt, now))
+    .returning()
+    .all().length;
+}
+
+// ---------------------------------------------------------------- webhooks
+
+export function insertWebhook(db: DbOrTx, row: WebhookInsert): WebhookRow {
+  return db.insert(webhooks).values(row).returning().get();
+}
+
+export function getWebhook(db: DbOrTx, id: string): WebhookRow | undefined {
+  return db.select().from(webhooks).where(eq(webhooks.id, id)).get();
+}
+
+export function insertWebhookDelivery(
+  db: DbOrTx,
+  row: WebhookDeliveryInsert,
+): WebhookDeliveryRow {
+  return db.insert(webhookDeliveries).values(row).returning().get();
+}
+
+export function getWebhookDelivery(
+  db: DbOrTx,
+  id: string,
+): WebhookDeliveryRow | undefined {
+  return db
+    .select()
+    .from(webhookDeliveries)
+    .where(eq(webhookDeliveries.id, id))
+    .get();
+}
+
+/**
+ * Atomically claim a pending delivery for draining: only a `pending` row
+ * transitions, so a second claimer gets `undefined` (delivery lease 5m).
+ */
+export function claimWebhookDelivery(
+  db: DbOrTx,
+  deliveryId: string,
+  leaseExpiresAt: number,
+): WebhookDeliveryRow | undefined {
+  return db
+    .update(webhookDeliveries)
+    .set({ status: "claimed", leaseExpiresAt })
+    .where(
+      and(
+        eq(webhookDeliveries.id, deliveryId),
+        eq(webhookDeliveries.status, "pending"),
+      ),
+    )
+    .returning()
+    .get();
+}
+
+// ----------------------------------------------------------------- settings
+
+export function getSetting(db: DbOrTx, key: string): string | undefined {
+  const row = db.select().from(settings).where(eq(settings.key, key)).get();
+  return row?.value;
+}
+
+export function setSetting(db: DbOrTx, key: string, value: string): void {
+  db.insert(settings)
+    .values({ key, value })
+    .onConflictDoUpdate({ target: settings.key, set: { value } })
+    .run();
+}
