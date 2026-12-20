@@ -89,7 +89,7 @@ SHA: n/a (greenfield) · Full traceability in COVERAGE.md.
 
 ## Errors
 
-- `ERR.validation` (400) `ERR.unauthorized` (401) `ERR.forbidden-scope` (403) `ERR.not_found` (404) `ERR.idempotency-conflict` (409/422) `ERR.rate-limited` (429) `ERR.queue-backpressure` (503) `ERR.internal` (500) `ERR.payload-too-large` (413) `ERR.pairing-invalid` (401)
+- `ERR.validation` (400) `ERR.unauthorized` (401) `ERR.forbidden-scope` (403) `ERR.not_found` (404) `ERR.idempotency-conflict` (409/422) `ERR.rate-limited` (429) `ERR.queue-backpressure` (503) `ERR.internal` (500) `ERR.payload-too-large` (413) `ERR.pairing-invalid` (401) `ERR.conflict` (409)
 
 ## Flows
 

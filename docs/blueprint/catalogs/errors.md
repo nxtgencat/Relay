@@ -14,5 +14,6 @@ SHA: n/a (greenfield) · Envelope: `{error:{code,message,details?}}`
 | `ERR.internal` | 500 | internal | bug; logged with correlation id, no body echo |
 | `ERR.payload-too-large` | 413 | payload_too_large | body >64KB |
 | `ERR.pairing-invalid` | 401 | pairing_invalid | pairing secret wrong/expired/used (unified, no oracle) |
+| `ERR.conflict` | 409 | conflict | state conflict (cancel/resolve on wrong state) [as-built T5/T7] |
 
 Phone radio errors mapped in UNIT.android-telephony (stable strings in report `error_code`, passthrough in webhook `data.error`).

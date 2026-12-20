@@ -22,7 +22,7 @@ SHA: n/a (greenfield)
 `CFG.port` `CFG.host` `CFG.db_path` `CFG.auth_admin_password` `CFG.tls_cert_file` `CFG.tls_key_file` `CFG.lan_mode` `CFG.public_url` `CFG.retention_days` `CFG.message_ttl_seconds` `CFG.max_send_attempts` `CFG.webhook_timeout_ms` `CFG.log_level` `CFG.webhook_master_key` `CFG.session_secret` `CFG.sms_per_minute_default` — catalogs/config.md, catalogs/wire.md
 
 ## Errors
-`ERR.validation` `ERR.unauthorized` `ERR.forbidden-scope` `ERR.not_found` `ERR.idempotency-conflict` `ERR.rate-limited` `ERR.queue-backpressure` `ERR.internal` `ERR.payload-too-large` `ERR.pairing-invalid` — catalogs/errors.md, catalogs/wire.md
+`ERR.validation` `ERR.unauthorized` `ERR.forbidden-scope` `ERR.not_found` `ERR.idempotency-conflict` `ERR.rate-limited` `ERR.queue-backpressure` `ERR.internal` `ERR.payload-too-large` `ERR.pairing-invalid` `ERR.conflict` — catalogs/errors.md, catalogs/wire.md
 
 Counts (script-verified): 112 inventory IDs, 112 covered, 18 entry points traced — see ledger/final report for run output.
 

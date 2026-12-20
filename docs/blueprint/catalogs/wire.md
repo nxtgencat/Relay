@@ -15,7 +15,7 @@ SHA: n/a (greenfield) · Resolves blind dry-run DOC-BUGs; units/ADRs subordinate
 |---|---|---|
 | `API.send-message` | headers: Idempotency-Key req; body `{to,body,device_id?,subscription_ref?,scheduled_at?,ttl_seconds?,client_ref?}` body ≤1610 chars parts≤10 (400 beyond) | 201 `{message}`; replay 200 same; inflight 409; diff-fingerprint 422 |
 | `API.bulk-send` | `{messages:[{to,body,device_id?,subscription_ref?,client_ref?,ttl_seconds?}]}` (1..500), Idempotency-Key covers whole request; per-item failure reported, no atomicity | 202 `{results:[{index,message_id?,error?}]}` |
-| `API.list-messages` | `?state&direction&device_id&from_ts&to_ts&limit(≤200,d50)&offset` order created_at DESC | `{items,total,limit,offset}` |
+| `API.list-messages` | `?state&direction&device_id&from_ts&to_ts&limit(≤200,d50)&offset&cursor` order created_at DESC | `{items,total,limit,offset,next_cursor}` — `next_cursor:"<created_at>.<id>"|null` on both paths (offset walks keyset internally; cursor mutually exclusive with offset>0) [FROZEN as-built T7] |
 | `API.get-message` | — | `{message}` |
 | `API.cancel-message` | — | 200 `{message}`; non-cancellable 409 |
 | `API.device-claim` | `{max(1..50,d10)}` auth device; claims own `device_id=` OR pool `device_id IS NULL` same account, `scheduled_at≤now`, state pending; sets claimed_at/lease_expires_at=now+15m, claimed_by | `{messages:[ClaimedMessage]}` FIFO `scheduled_at,id` |
@@ -30,6 +30,7 @@ SHA: n/a (greenfield) · Resolves blind dry-run DOC-BUGs; units/ADRs subordinate
 | `API.auth-logout` | — | clears cookie |
 
 Opposite-direction SAS (older text): SAS is **mandatory**, phone displays code, operator compares to dashboard `sas_code`, phone confirms — server detects nothing.
+SAS formula FROZEN as-built (T7): `msg="relay-sas-v1|"+pairing_id`; `digest=HMAC-SHA256(key=secretPlain UTF-8, msg)`; `code=uint32be(digest[0..4]) mod 1_000_000`, zero-padded 6. Vector: secret=`test-secret-for-sas-vector`, pairing_id=`pair_test_123` → `"334709"`.
 
 ## State machine (complete rows; terminal = delivered/failed/expired/cancelled)
 
