@@ -83,7 +83,12 @@ const envSchema = z.object({
       error: "expected 64 hex characters (32-byte key)",
     })
     .optional(),
-  RELAY_SESSION_SECRET: z.string().min(1).optional(),
+  // HMAC key for the dashboard session cookie; when set it must be at
+  // least 32 chars (Task 4 hardening). Unset -> generated into DB.settings.
+  RELAY_SESSION_SECRET: z
+    .string()
+    .min(32, "must be at least 32 characters")
+    .optional(),
   RELAY_SMS_PER_MINUTE: intEnv(1, 10000).default(30),
 });
 

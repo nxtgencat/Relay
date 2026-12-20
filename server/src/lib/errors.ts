@@ -43,6 +43,19 @@ export class AppError extends Error {
     return new AppError(404, "not_found", message);
   }
 
+  /** Valid credential, insufficient scope (catalogs/errors.md ERR.forbidden-scope). */
+  static forbiddenScope(scope: string): AppError {
+    return new AppError(403, "scope_required", "scope required", { scope });
+  }
+
+  /**
+   * Unified pairing failure (catalogs/errors.md ERR.pairing-invalid):
+   * wrong, expired, and used pairing secrets are indistinguishable.
+   */
+  static pairingInvalid(): AppError {
+    return new AppError(401, "pairing_invalid", "pairing invalid");
+  }
+
   static internal(message = "internal error"): AppError {
     return new AppError(500, "internal", message);
   }

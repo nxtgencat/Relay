@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gte, lt, lte, or } from "drizzle-orm";
 import type { Db } from "./client.ts";
 import {
   accounts,
+  apiKeys,
   devices,
   idempotencyKeys,
   inboundMessages,
@@ -14,6 +15,8 @@ import {
   webhooks,
   type AccountInsert,
   type AccountRow,
+  type ApiKeyInsert,
+  type ApiKeyRow,
   type DeviceInsert,
   type DeviceRow,
   type Direction,
@@ -48,6 +51,8 @@ export type DbOrTx = Db | Tx;
 export type {
   AccountInsert,
   AccountRow,
+  ApiKeyInsert,
+  ApiKeyRow,
   DeviceInsert,
   DeviceRow,
   IdempotencyKeyInsert,
@@ -107,6 +112,50 @@ export function updateDevice(
     .update(devices)
     .set(patch)
     .where(eq(devices.id, id))
+    .returning()
+    .get();
+}
+
+// ----------------------------------------------------------------- api keys
+
+export function insertApiKey(db: DbOrTx, row: ApiKeyInsert): ApiKeyRow {
+  return db.insert(apiKeys).values(row).returning().get();
+}
+
+export function getApiKey(db: DbOrTx, id: string): ApiKeyRow | undefined {
+  return db.select().from(apiKeys).where(eq(apiKeys.id, id)).get();
+}
+
+/** Auth lookup by SHA-256 lookup hash; callers must also check revoked_at. */
+export function getApiKeyByLookupHash(
+  db: DbOrTx,
+  lookupHash: string,
+): ApiKeyRow | undefined {
+  return db
+    .select()
+    .from(apiKeys)
+    .where(eq(apiKeys.lookupHash, lookupHash))
+    .get();
+}
+
+export function listApiKeys(db: DbOrTx, accountId: string): ApiKeyRow[] {
+  return db
+    .select()
+    .from(apiKeys)
+    .where(eq(apiKeys.accountId, accountId))
+    .orderBy(asc(apiKeys.createdAt), asc(apiKeys.id))
+    .all();
+}
+
+export function updateApiKey(
+  db: DbOrTx,
+  id: string,
+  patch: Partial<Omit<ApiKeyRow, "id">>,
+): ApiKeyRow | undefined {
+  return db
+    .update(apiKeys)
+    .set(patch)
+    .where(eq(apiKeys.id, id))
     .returning()
     .get();
 }
@@ -308,6 +357,31 @@ export function txWithEvent(db: Db, input: TransitionInput): MessageRow {
 /** Plan wording alias: updateState with its event row in the same tx. */
 export const updateMessageState = txWithEvent;
 
+/**
+ * Device-revoke release (Task 4 scope): clears the lease fields on every
+ * `claimed` message held by the device so no orphan claimant remains. The
+ * `claimed -> pending` state transition itself (with its message_events
+ * row) is applied by the Task 5 state machine / sweeper revoked-event path.
+ * Returns the number of messages released.
+ */
+export function clearClaimsForDevice(
+  db: DbOrTx,
+  deviceId: string,
+  now: number,
+): number {
+  return db
+    .update(messages)
+    .set({
+      claimedBy: null,
+      claimedAt: null,
+      leaseExpiresAt: null,
+      updatedAt: now,
+    })
+    .where(and(eq(messages.claimedBy, deviceId), eq(messages.state, "claimed")))
+    .returning()
+    .all().length;
+}
+
 // --------------------------------------------------------- inbound messages
 
 export function insertInboundMessage(
@@ -457,4 +531,8 @@ export function setSetting(db: DbOrTx, key: string, value: string): void {
     .values({ key, value })
     .onConflictDoUpdate({ target: settings.key, set: { value } })
     .run();
+}
+
+export function deleteSetting(db: DbOrTx, key: string): void {
+  db.delete(settings).where(eq(settings.key, key)).run();
 }
