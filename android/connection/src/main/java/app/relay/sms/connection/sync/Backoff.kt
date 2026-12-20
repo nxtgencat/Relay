@@ -30,6 +30,7 @@ internal fun apiErrorCode(error: ApiError): String {
         is ApiError.RateLimited429 -> "rate_limited"
         is ApiError.Server5xx -> "server_5xx"
         is ApiError.Other4xx -> "client_4xx"
+        is ApiError.CleartextBlocked -> "cleartext_blocked"
         is ApiError.MalformedResponse -> "malformed_response"
         is ApiError.Network -> "network"
     }
@@ -38,6 +39,16 @@ internal fun apiErrorCode(error: ApiError): String {
 /** Log/result code for any throwable from a sync step (typed API errors first). */
 internal fun errorCodeOf(error: Throwable): String =
     if (error is ApiError) apiErrorCode(error) else error.javaClass.simpleName
+
+/**
+ * Poison-row (dead-letter) classification: a 400 validation failure or a
+ * 404 will never succeed on retry for the same stored row, so the drainer/
+ * uploader delete the row and log its code instead of bump-retrying.
+ * 401 (revoke), 429 (rate limit) and 5xx are transient for queue purposes
+ * and never dead-letter.
+ */
+internal fun isDeadLetterError(error: Throwable): Boolean =
+    error is ApiError.Validation400 || error is ApiError.NotFound404
 
 /** `Retry-After` seconds carried by a 429, if any. */
 internal fun retryAfterSOf(error: Throwable): Int? =

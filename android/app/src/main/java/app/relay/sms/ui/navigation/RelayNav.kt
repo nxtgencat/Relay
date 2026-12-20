@@ -31,7 +31,6 @@ import app.relay.sms.ui.health.HealthViewModel
 import app.relay.sms.ui.home.HomeScreen
 import app.relay.sms.ui.home.HomeViewModel
 import app.relay.sms.ui.isBatteryUnrestricted
-import app.relay.sms.ui.isGatewayRunning
 import app.relay.sms.ui.log.LogScreen
 import app.relay.sms.ui.log.LogViewModel
 import app.relay.sms.ui.onboarding.OnboardingScreen
@@ -42,6 +41,7 @@ import app.relay.sms.ui.settings.SettingsScreen
 import app.relay.sms.ui.settings.SettingsViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 object RelayRoutes {
     const val PAIRING = "pairing"
@@ -102,6 +102,7 @@ fun RelayNav(container: AppContainer, modifier: Modifier = Modifier) {
                     apiFactory = { baseUrl -> container.pairingApi(baseUrl) },
                     prefsStore = container.prefsStore,
                     sealer = { plain -> container.secretStore.seal(plain) },
+                    setLanMode = { enabled -> container.setLanModeEnabled(enabled) },
                     deviceInfoProvider = { androidDeviceInfo(appContext) },
                     postPairing = {
                         WorkScheduler.enqueuePeriodicPull(appContext)
@@ -127,7 +128,13 @@ fun RelayNav(container: AppContainer, modifier: Modifier = Modifier) {
 
         composable(RelayRoutes.ONBOARDING) {
             val onboardingVm: OnboardingViewModel = viewModel(factory = relayFactory {
-                OnboardingViewModel(AndroidOnboardingProbe(appContext))
+                OnboardingViewModel(
+                    AndroidOnboardingProbe(appContext),
+                    lanMode = container.prefsStore.lanMode,
+                    setLanModeEnabled = { enabled ->
+                        container.appScope.launch { container.setLanModeEnabled(enabled) }
+                    },
+                )
             })
             OnboardingScreen(
                 viewModel = onboardingVm,
@@ -145,7 +152,8 @@ fun RelayNav(container: AppContainer, modifier: Modifier = Modifier) {
                     lastSyncOk = container.lastSyncOkFlow(),
                     gatewayStarter = container,
                     syncRunner = container.syncRunner,
-                    gatewayRunning = { isGatewayRunning(appContext) },
+                    gatewayRunning = container.gatewayRunning,
+                    onCredentialRevoked = { container.onCredentialRevoked() },
                     onboardingComplete = {
                         probe.grantedPermissions() ==
                             app.relay.sms.ui.onboarding.OnboardingPermissions.REQUIRED.toSet() &&
@@ -170,7 +178,7 @@ fun RelayNav(container: AppContainer, modifier: Modifier = Modifier) {
                     wsState = container.wsClient.state,
                     lastHeartbeatAt = container.prefsStore.lastHeartbeatAt,
                     lastSyncOk = container.lastSyncOkFlow(),
-                    gatewayRunning = { isGatewayRunning(appContext) },
+                    gatewayRunning = container.gatewayRunning,
                     batteryUnrestricted = { isBatteryUnrestricted(appContext) },
                     grantedPermissions = { grantedRequiredPermissions(appContext) },
                 )

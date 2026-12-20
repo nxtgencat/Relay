@@ -57,6 +57,11 @@
     <string name="onboarding_oem_button">Open autostart settings</string>
     <string name="onboarding_oem_fallback_button">Open app settings</string>
     <string name="onboarding_continue_button">Continue</string>
+    <string name="onboarding_lan_title">Local network (LAN) mode</string>
+    <string name="onboarding_lan_body">Only needed when your Relay server runs on your home/local network over plain http://. Turning LAN mode on may also ask Android for local-network access so Relay can reach that server. Leave it off for https:// servers.</string>
+    <string name="onboarding_lan_toggle">Allow http:// on my local network</string>
+    <string name="onboarding_lan_granted">Local-network access granted</string>
+    <string name="onboarding_lan_not_granted">Local-network access not granted</string>
 
     <!-- Health -->
     <string name="health_title">Health check</string>
@@ -128,7 +133,12 @@
     <string name="settings_disconnect_confirm_title">Disconnect?</string>
     <string name="settings_disconnect_confirm_message">This removes the pairing from this phone only (credential, device ID, and server URL stored locally). Messages queued on this phone are kept. The device stays registered on your server until you remove it there.</string>
     <string name="settings_disconnect_confirm">Disconnect</string>
-    <string name="settings_lan_note">Local-network (LAN) mode: Relay expects an https:// server URL — pairing over plain http:// shows a warning first and is only safe on a fully trusted network. Certificates must be valid; self-signed certificates are not accepted.</string>
+    <string name="settings_lan_title">Local network (LAN) mode</string>
+    <string name="settings_lan_body">Off (default): Relay only talks to https:// servers. Turn on only for a server on your own trusted local network reached over plain http:// — traffic, including pairing secrets, is then unencrypted.</string>
+    <string name="settings_lan_toggle">Allow http:// (LAN mode)</string>
+    <string name="settings_lan_confirm_title">Allow plain http://?</string>
+    <string name="settings_lan_confirm_message">LAN mode lets Relay connect to http:// servers on this network without encryption. Anyone on the same network could read or alter traffic, including pairing secrets and message contents. Only enable this on a network you fully trust.</string>
+    <string name="settings_lan_confirm">Enable LAN mode</string>
 
     <!-- Log -->
     <string name="log_title">Message log</string>

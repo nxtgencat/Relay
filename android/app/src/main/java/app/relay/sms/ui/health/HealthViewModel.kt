@@ -111,7 +111,7 @@ class HealthViewModel(
     wsState: Flow<WsState>,
     lastHeartbeatAt: Flow<Long?>,
     lastSyncOk: Flow<Boolean?>,
-    private val gatewayRunning: () -> Boolean,
+    gatewayRunning: Flow<Boolean>,
     private val batteryUnrestricted: () -> Boolean,
     private val grantedPermissions: () -> Set<String>,
     private val clock: () -> Long = { System.currentTimeMillis() },
@@ -133,11 +133,11 @@ class HealthViewModel(
         viewModelScope.launch { wsState.collect { ws = it; recompute() } }
         viewModelScope.launch { lastHeartbeatAt.collect { heartbeatAt = it; recompute() } }
         viewModelScope.launch { lastSyncOk.collect { syncOk = it; recompute() } }
+        viewModelScope.launch { gatewayRunning.collect { gateway = it; recompute() } }
         refresh()
     }
 
     fun refresh() {
-        gateway = gatewayRunning()
         battery = batteryUnrestricted()
         permissions = grantedPermissions()
         recompute()

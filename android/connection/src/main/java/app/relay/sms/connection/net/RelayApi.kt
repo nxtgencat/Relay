@@ -83,6 +83,12 @@ sealed class ApiError(
     class Other4xx(val status: Int, code: String? = null, serverMessage: String? = null) :
         ApiError(code, serverMessage)
 
+    /**
+     * Client-side cleartext policy: the base URL is plain `http://` while
+     * LAN mode is off. Thrown before any network call; https is always ok.
+     */
+    class CleartextBlocked : ApiError("cleartext_blocked", "cleartext http base URL blocked (LAN mode off)")
+
     /** 2xx received but the body did not decode as the promised DTO. */
     class MalformedResponse(val body: String? = null) : ApiError("malformed_response", null)
 

@@ -82,6 +82,57 @@ class GatewayServiceTest {
     }
 
     @Test
+    fun onCreate_doesNotClearRevoked_onlyAfterCredentialCheckPasses() {
+        val fake = FakeSyncServices()
+        fake.markRevoked()
+        val (_, controller) = serviceWith(fake)
+        try {
+            // onCreate alone must not clear the revoked flag (item 10).
+            assertTrue(fake.revokedState.value)
+
+            runBlocking { fake.prefsStore.setCredentialEnc("sealed-blob") }
+            val service = controller.get()
+            assertEquals(Service.START_STICKY, service.onStartCommand(Intent(), 0, 1))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("revoked cleared only after the credential check passes", fake.revokedState.value)
+            assertTrue("gatewayRunning set after credential check passes", fake.gatewayRunning.value)
+        } finally {
+            controller.destroy()
+            fake.stopWs()
+        }
+        assertFalse("gatewayRunning cleared on destroy", fake.gatewayRunning.value)
+    }
+
+    @Test
+    fun heartbeatLoop_callsHeartbeatOnlyPeriodicallyAndStopsOnDestroy() {
+        val fake = FakeSyncServices()
+        val controller = Robolectric.buildService(GatewayService::class.java)
+        val service = controller.get()
+        service.servicesProvider = { fake }
+        service.heartbeatIntervalMs = 10L
+        controller.create()
+        try {
+            val deadline = System.currentTimeMillis() + 5_000
+            while (fake.runner.heartbeatOnlyCalls.size < 2 && System.currentTimeMillis() < deadline) {
+                // Advance the paused main-looper clock so lifecycleScope
+                // delays fire, then let the IO hop complete.
+                shadowOf(Looper.getMainLooper()).idleFor(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+                Thread.sleep(20)
+            }
+            assertTrue(
+                "heartbeat loop must call heartbeatOnly repeatedly, calls=${fake.runner.heartbeatOnlyCalls.size}",
+                fake.runner.heartbeatOnlyCalls.size >= 2,
+            )
+        } finally {
+            controller.destroy()
+        }
+        val callsAtDestroy = fake.runner.heartbeatOnlyCalls.size
+        Thread.sleep(150)
+        assertEquals("heartbeat loop stops on destroy", callsAtDestroy, fake.runner.heartbeatOnlyCalls.size)
+        fake.stopWs()
+    }
+
+    @Test
     fun onStartCommand_withCredential_stickyAndStaysRunning() {
         val fake = FakeSyncServices()
         runBlocking { fake.prefsStore.setCredentialEnc("sealed-blob") }

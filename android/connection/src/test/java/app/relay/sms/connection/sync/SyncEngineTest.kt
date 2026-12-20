@@ -350,6 +350,115 @@ class SyncEngineTest {
     }
 
     @Test
+    fun deliveryFailureReport_mapsToDeliveredWireEventWithErrorResult() = runTest {
+        // Telephony stores delivery-dimension failures as event=failed +
+        // dimension=delivered; the server maps wire `failed` onto the SENT
+        // dimension (first-wins vs an already-ok sent part would drop the
+        // terminal error and stick at `sent`). The drainer must forward
+        // these as wire `delivered` with the error result, which the
+        // server aggregation fails via the delivered dimension.
+        seedUplink(
+            UplinkKind.FAILED,
+            ReportPayload(
+                messageId = "msg_delfail",
+                event = UplinkKind.FAILED.wire,
+                partCount = 1,
+                parts = listOf(ReportPart(0, WireErrorCodes.GENERIC_FAILURE)),
+                at = now,
+                dimension = "delivered",
+            ),
+        )
+
+        val result = engine().syncNow(SyncTrigger.MANUAL)
+
+        assertEquals(SyncResult.Ok(claimed = 0, sent = 0, uploaded = 0, reported = 1), result)
+        val report = api.reports.single().second
+        assertEquals("delivered", report.event)
+        assertEquals(WireErrorCodes.GENERIC_FAILURE, report.parts.single().result)
+        assertTrue(uplinkPayloads().isEmpty())
+    }
+
+    @Test
+    fun mixedSentOkAndDeliveredFailure_deliveredReportCarriesError() = runTest {
+        seedUplink(
+            UplinkKind.SENT,
+            ReportPayload(
+                messageId = "msg_mixed",
+                event = UplinkKind.SENT.wire,
+                partCount = 1,
+                parts = listOf(ReportPart(0, "ok")),
+                at = now,
+                dimension = "sent",
+            ),
+        )
+        seedUplink(
+            UplinkKind.FAILED,
+            ReportPayload(
+                messageId = "msg_mixed",
+                event = UplinkKind.FAILED.wire,
+                partCount = 1,
+                parts = listOf(ReportPart(0, WireErrorCodes.RADIO_UNKNOWN)),
+                at = now,
+                dimension = "delivered",
+            ),
+        )
+
+        engine().syncNow(SyncTrigger.MANUAL)
+
+        val byEvent = api.reports.associate { it.second.event to it.second }
+        assertEquals(setOf("sent", "delivered"), byEvent.keys)
+        assertEquals("ok", byEvent.getValue("sent").parts.single().result)
+        // Server semantics: a terminal error in either dimension -> failed.
+        assertEquals(
+            WireErrorCodes.RADIO_UNKNOWN,
+            byEvent.getValue("delivered").parts.single().result,
+        )
+    }
+
+    @Test
+    fun deliveredOkAndDeliveredFailureParts_mergeIntoOneDeliveredReport() = runTest {
+        fun row(index: Int, result: String) = ReportPayload(
+            messageId = "msg_delparts",
+            event = if (result == "ok") UplinkKind.DELIVERED.wire else UplinkKind.FAILED.wire,
+            partCount = 2,
+            parts = listOf(ReportPart(index, result)),
+            at = now,
+            dimension = "delivered",
+        )
+        seedUplink(UplinkKind.DELIVERED, row(0, "ok"))
+        seedUplink(UplinkKind.FAILED, row(1, WireErrorCodes.GENERIC_FAILURE))
+
+        engine().syncNow(SyncTrigger.MANUAL)
+
+        assertEquals(1, api.reports.size)
+        val report = api.reports.single().second
+        assertEquals("delivered", report.event)
+        assertEquals(listOf(0, 1), report.parts.map { it.index })
+        assertEquals("ok", report.parts[0].result)
+        assertEquals(WireErrorCodes.GENERIC_FAILURE, report.parts[1].result)
+    }
+
+    @Test
+    fun legacyNullDimensionFailed_staysWireFailed() = runTest {
+        // Rows queued before the dimension field existed keep the old wire
+        // mapping (failed -> sent dimension server-side).
+        seedUplink(
+            UplinkKind.FAILED,
+            ReportPayload(
+                messageId = "msg_legacy",
+                event = UplinkKind.FAILED.wire,
+                partCount = 1,
+                parts = listOf(ReportPart(0, WireErrorCodes.NO_SIM)),
+                at = now,
+            ),
+        )
+
+        engine().syncNow(SyncTrigger.MANUAL)
+
+        assertEquals("failed", api.reports.single().second.event)
+    }
+
+    @Test
     fun uplink500_bumpsAttemptsAndNextAt_andRunStillClaims() = runTest {
         seedUplink(
             UplinkKind.SENT,
@@ -370,6 +479,63 @@ class SyncEngineTest {
             .single { json.decodeFromString<ReportPayload>(it.payloadJson).messageId == "msg_500" }
         assertEquals(1, seeded.attempts)
         assertEquals(now + 5_000L, seeded.nextAt)
+    }
+
+    @Test
+    fun uplink400_deadLettersRowDeletedNoBump() = runTest {
+        seedUplink(
+            UplinkKind.SENT,
+            ReportPayload("msg_poison", UplinkKind.SENT.wire, 1, listOf(ReportPart(0, "ok")), now),
+        )
+        api.reportHandler = { _, _ -> throw ApiError.Validation400("validation_failed") }
+
+        val result = engine().syncNow(SyncTrigger.MANUAL)
+
+        assertEquals(SyncResult.Ok(claimed = 0, sent = 0, uploaded = 0, reported = 0), result)
+        assertTrue("poison row must be dead-lettered (deleted)", uplinkPayloads().isEmpty())
+        assertTrue(logs.any { it.contains("uplink_dead_letter") })
+    }
+
+    @Test
+    fun inbound404_deadLettersRowDeleted() = runTest {
+        seedInbound()
+        api.inboundHandler = { throw ApiError.NotFound404("not_found") }
+
+        val result = engine().syncNow(SyncTrigger.MANUAL)
+
+        assertEquals(SyncResult.Ok(claimed = 0, sent = 0, uploaded = 0, reported = 0), result)
+        assertTrue(inbound.due(now = now + 10_000_000L, limit = 10).isEmpty())
+        assertTrue(logs.any { it.contains("inbound_dead_letter") })
+    }
+
+    @Test
+    fun retryAfterS_skipsClaimWhileWindowActiveStillDrains() = runTest {
+        var claimCalls = 0
+        api.claimHandler = {
+            claimCalls++
+            ClaimResponse(messages = emptyList(), retryAfterS = 30)
+        }
+        val engine = engine()
+
+        val first = engine.syncNow(SyncTrigger.MANUAL)
+        assertEquals(SyncResult.Ok(0, 0, 0, 0), first)
+        assertEquals(1, claimCalls)
+
+        // Inside the retry_after window: reports still drain, claim skipped.
+        seedUplink(
+            UplinkKind.SENT,
+            ReportPayload("msg_drain", UplinkKind.SENT.wire, 1, listOf(ReportPart(0, "ok")), now),
+        )
+        val blocked = engine.syncNow(SyncTrigger.WS_DOORBELL)
+        assertEquals("early claim count 0 while blocked", SyncResult.Ok(0, 0, 0, 1), blocked)
+        assertEquals("claim must not be called inside retry_after window", 1, claimCalls)
+        assertTrue(uplinkPayloads().isEmpty())
+
+        // After the window the claim goes out again.
+        now += 31_000L
+        val after = engine.syncNow(SyncTrigger.MANUAL)
+        assertEquals(SyncResult.Ok(0, 0, 0, 0), after)
+        assertEquals(2, claimCalls)
     }
 
     @Test
@@ -478,6 +644,31 @@ class SyncEngineTest {
         assertEquals(SyncResult.Ok(claimed = 1, sent = 1, uploaded = 0, reported = 0), result)
         assertEquals(1, radio.calls.size)
         assertTrue(logs.any { it.contains("heartbeat") })
+    }
+
+    @Test
+    fun heartbeatOnly_success_postsOnlyHeartbeatAndStamps() = runTest {
+        val syncEngine = engine()
+
+        val result = syncEngine.heartbeatOnly()
+
+        assertEquals(SyncResult.Ok(0, 0, 0, 0), result)
+        assertEquals(listOf("heartbeat"), api.calls)
+        assertEquals(defaultHeartbeat, api.lastHeartbeat)
+        assertEquals(now, prefs.lastHeartbeatAt.first())
+    }
+
+    @Test
+    fun heartbeatOnly_401_wipesCredentialAndRevokes() = runTest {
+        api.heartbeatHandler = { throw ApiError.Unauthorized401("unauthorized") }
+
+        val result = engine().heartbeatOnly()
+
+        assertEquals(SyncResult.Revoked, result)
+        assertNull(prefs.credentialEnc.first())
+        assertNull(prefs.deviceId.first())
+        assertEquals(1, revokedCalls)
+        assertEquals(listOf("heartbeat"), api.calls)
     }
 
     @Test

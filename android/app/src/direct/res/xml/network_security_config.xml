@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Direct flavor ONLY: cleartext permitted at the OS level (debug +
+     release) so a trusted-LAN http:// server can be reached. The
+     RelayApiClient still rejects http:// base URLs unless the user has
+     explicitly enabled LAN mode in Settings/onboarding (default off). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

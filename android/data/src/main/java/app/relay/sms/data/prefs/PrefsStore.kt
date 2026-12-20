@@ -3,6 +3,7 @@ package app.relay.sms.data.prefs
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -30,6 +31,13 @@ class PrefsStore(private val dataStore: DataStore<Preferences>) {
     /** Epoch-ms of the last successful device heartbeat (health verdict input, M4 T4). */
     val lastHeartbeatAt: Flow<Long?> = dataStore.data.map { it[KEY_LAST_HEARTBEAT_AT] }
 
+    /**
+     * LAN mode (default off): when on, plain `http://` server URLs are
+     * permitted (trusted local network only); when off the API client
+     * rejects cleartext base URLs. `https://` is always permitted.
+     */
+    val lanMode: Flow<Boolean> = dataStore.data.map { it[KEY_LAN_MODE] ?: false }
+
     suspend fun setServerUrl(value: String?) {
         dataStore.edit { prefs -> if (value == null) prefs.remove(KEY_SERVER_URL) else prefs[KEY_SERVER_URL] = value }
     }
@@ -46,10 +54,15 @@ class PrefsStore(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { prefs -> if (value == null) prefs.remove(KEY_LAST_HEARTBEAT_AT) else prefs[KEY_LAST_HEARTBEAT_AT] = value }
     }
 
+    suspend fun setLanMode(value: Boolean) {
+        dataStore.edit { prefs -> prefs[KEY_LAN_MODE] = value }
+    }
+
     companion object {
         val KEY_SERVER_URL: Preferences.Key<String> = stringPreferencesKey("server_url")
         val KEY_DEVICE_ID: Preferences.Key<String> = stringPreferencesKey("device_id")
         val KEY_CREDENTIAL_ENC: Preferences.Key<String> = stringPreferencesKey("credential_enc")
         val KEY_LAST_HEARTBEAT_AT: Preferences.Key<Long> = longPreferencesKey("last_heartbeat_at")
+        val KEY_LAN_MODE: Preferences.Key<Boolean> = booleanPreferencesKey("lan_mode")
     }
 }

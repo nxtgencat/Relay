@@ -2,6 +2,7 @@ package app.relay.sms.connection.sync
 
 import app.relay.sms.connection.net.ApiError
 import app.relay.sms.connection.net.RelayApi
+import app.relay.sms.core.ReportDimensions
 import app.relay.sms.core.ReportPayload
 import app.relay.sms.core.ReportPart
 import app.relay.sms.core.WireJson
@@ -32,9 +33,16 @@ data class UplinkDrainResult(
  * - `sent` rows -> event `sent` (sent-dimension `"ok"` parts).
  * - `delivered` rows -> event `delivered` (delivered-dimension parts).
  * - `failed` rows -> event `failed` with the per-index failure codes
- *   (sync exceptions, NO_SIM/ABORTED_LOCAL pre-radio reports, per-part
+ *   (sync exceptions, NO_SIM/ABORTED_LOCAL pre-radio reports, sent
  *   callback failures). The server maps `failed` onto the sent dimension
- *   (`domainEventFromReport`), so no remapping happens here.
+ *   (`domainEventFromReport`).
+ * - delivery-origin `failed` rows (stored `dimension=delivered`, see
+ *   [ReportDimensions.wireEvent]) -> event `delivered` with the error
+ *   results, grouped with any `delivered` ok rows for the message. The
+ *   server fails a terminal error in the delivered dimension; forwarding
+ *   these as `failed` would land them on the sent dimension, where an
+ *   already-ok sent part first-wins drops the error and the message
+ *   sticks at `sent`.
  * - `duplicate_skip` rows -> event `duplicate_skip`, parts empty.
  *
  * `part_count` is the max over the group's rows (and at least
@@ -70,13 +78,13 @@ class UplinkDrainer(
                 if (failureCode == null) failureCode = "uplink_payload_undecodable"
                 continue
             }
-            val key = payload.messageId to payload.event
+            val key = payload.messageId to ReportDimensions.wireEvent(payload)
             groups.getOrPut(key) { mutableListOf() } += row to payload
         }
 
         for ((key, group) in groups) {
-            val (messageId, _) = key
-            val merged = merge(group.map { it.second })
+            val (messageId, wireEvent) = key
+            val merged = merge(group.map { it.second }, wireEvent)
             try {
                 api.report(messageId, merged)
                 uplinkQueueRepository.ack(group.map { it.first.id })
@@ -86,6 +94,12 @@ class UplinkDrainer(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (isDeadLetterError(e)) {
+                    // Poison rows (400/404): delete + log, no bump-retry.
+                    uplinkQueueRepository.ack(group.map { it.first.id })
+                    logger("uplink_dead_letter code=${errorCodeOf(e)}")
+                    continue
+                }
                 val backoff = retryBackoffMs(
                     attempts = group.maxOf { it.first.attempts },
                     retryAfterS = retryAfterSOf(e),
@@ -105,7 +119,7 @@ class UplinkDrainer(
         runCatching { WireJson.json.decodeFromString<ReportPayload>(row.payloadJson) }.getOrNull()
 
     /** First-wins part merge (server duplicate rule), partCount/at as maxima. */
-    private fun merge(payloads: List<ReportPayload>): ReportPayload {
+    private fun merge(payloads: List<ReportPayload>, wireEvent: String): ReportPayload {
         val first = payloads.first()
         val byIndex = LinkedHashMap<Int, String>()
         for (payload in payloads) {
@@ -117,12 +131,17 @@ class UplinkDrainer(
         val partCount = maxOf(payloads.maxOf { it.partCount }, maxIndex + 1, 1)
         return ReportPayload(
             messageId = first.messageId,
-            event = first.event,
+            event = wireEvent,
             partCount = partCount,
             parts = byIndex.entries.sortedBy { it.key }.map { (index, result) ->
                 ReportPart(index = index, result = result)
             },
             at = payloads.maxOf { it.at },
+            dimension = when (wireEvent) {
+                ReportDimensions.SENT -> ReportDimensions.SENT
+                ReportDimensions.DELIVERED -> ReportDimensions.DELIVERED
+                else -> first.dimension
+            },
         )
     }
 

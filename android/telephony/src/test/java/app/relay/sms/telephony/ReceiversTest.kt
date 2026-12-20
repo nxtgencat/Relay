@@ -386,10 +386,15 @@ class ReceiversTest {
 
         val rows = uplinkRows()
         assertEquals(UplinkKind.FAILED.wire, rows.single().kind)
+        val payload = decodeReport(rows.single().payloadJson)
         assertEquals(
             WireErrorCodes.RADIO_UNKNOWN,
-            decodeReport(rows.single().payloadJson).parts.single().result,
+            payload.parts.single().result,
         )
+        // Stored as failed + delivered dimension so the drainer forwards
+        // wire `delivered` (server fails via the delivered dimension).
+        assertEquals("delivered", payload.dimension)
+        assertEquals(UplinkKind.FAILED.wire, payload.event)
     }
 
     @Test
@@ -405,10 +410,12 @@ class ReceiversTest {
 
         val rows = uplinkRows()
         assertEquals(UplinkKind.FAILED.wire, rows.single().kind)
+        val payload = decodeReport(rows.single().payloadJson)
         assertEquals(
             WireErrorCodes.GENERIC_FAILURE,
-            decodeReport(rows.single().payloadJson).parts.single().result,
+            payload.parts.single().result,
         )
+        assertEquals("delivered", payload.dimension)
     }
 
     @Test
@@ -441,10 +448,12 @@ class ReceiversTest {
         awaitCondition("failed uplink row") { runBlocking { uplinkRows().size == 1 } }
         val row = runBlocking { uplinkRows().single() }
         assertEquals(UplinkKind.FAILED.wire, row.kind)
+        val payload = decodeReport(row.payloadJson)
         assertEquals(
             WireErrorCodes.GENERIC_FAILURE,
-            decodeReport(row.payloadJson).parts.single().result,
+            payload.parts.single().result,
         )
+        assertEquals("delivered", payload.dimension)
     }
 
     @Test

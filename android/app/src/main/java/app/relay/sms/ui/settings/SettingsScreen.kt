@@ -2,6 +2,7 @@ package app.relay.sms.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,6 +13,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,6 +37,7 @@ fun SettingsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var urlText by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
     var confirmDisconnect by remember { mutableStateOf(false) }
+    var confirmLanMode by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.disconnected) {
         if (state.disconnected) onDisconnected()
@@ -53,6 +56,25 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmDisconnect = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
+    if (confirmLanMode) {
+        AlertDialog(
+            onDismissRequest = { confirmLanMode = false },
+            title = { Text(stringResource(R.string.settings_lan_confirm_title)) },
+            text = { Text(stringResource(R.string.settings_lan_confirm_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLanMode = false
+                    viewModel.setLanMode(true)
+                }) { Text(stringResource(R.string.settings_lan_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLanMode = false }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },
@@ -97,7 +119,29 @@ fun SettingsScreen(
             style = MaterialTheme.typography.bodyLarge,
         )
 
-        Text(stringResource(R.string.settings_lan_note), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.settings_lan_title), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.settings_lan_body), style = MaterialTheme.typography.bodyMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.settings_lan_toggle),
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = state.lanMode,
+                onCheckedChange = { enabled ->
+                    if (enabled) {
+                        confirmLanMode = true
+                    } else {
+                        viewModel.setLanMode(false)
+                    }
+                },
+            )
+        }
 
         OutlinedButton(
             onClick = { confirmDisconnect = true },

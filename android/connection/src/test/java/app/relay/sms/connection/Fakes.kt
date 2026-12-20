@@ -32,6 +32,14 @@ internal class FakeSyncRunner(
         error?.let { throw it }
         return result
     }
+
+    var heartbeatOnlyResult: SyncResult = SyncResult.Ok(0, 0, 0, 0)
+    val heartbeatOnlyCalls: MutableList<Unit> = Collections.synchronizedList(mutableListOf())
+
+    override suspend fun heartbeatOnly(): SyncResult {
+        heartbeatOnlyCalls.add(Unit)
+        return heartbeatOnlyResult
+    }
 }
 
 /** In-memory fake DataStore (StateFlow-backed) for [PrefsStore] in tests. */
@@ -80,6 +88,23 @@ internal class FakeSyncServices(
 
     override fun clearRevoked() {
         _revoked.value = false
+    }
+
+    private val _gatewayRunning = MutableStateFlow(false)
+    override val gatewayRunning: StateFlow<Boolean> = _gatewayRunning.asStateFlow()
+
+    override fun setGatewayRunning(running: Boolean) {
+        _gatewayRunning.value = running
+    }
+
+    var onCredentialRevokedCalls: Int = 0
+        private set
+
+    override suspend fun onCredentialRevoked() {
+        onCredentialRevokedCalls++
+        markRevoked()
+        prefsStore.setCredentialEnc(null)
+        prefsStore.setDeviceId(null)
     }
 
     var frameHandler: ((WsFrame) -> Unit)? = null

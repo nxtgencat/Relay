@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -106,7 +107,7 @@ fun PairingScreen(
             confirmButton = {
                 TextButton(onClick = {
                     pendingHttp = null
-                    viewModel.submit(payload)
+                    viewModel.enableLanModeAndSubmit(payload)
                 }) { Text(stringResource(R.string.pairing_confirm_http_confirm)) }
             },
             dismissButton = {
@@ -201,6 +202,7 @@ fun PairingScreen(
             onValueChange = { secret = it },
             label = { Text(stringResource(R.string.pairing_secret_label)) },
             singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
         )
         Button(

@@ -40,11 +40,26 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * supplied client is cloned with a [requestTimeoutMs] call timeout; connect
  * settings stay the caller's.
  */
+/**
+ * Base-URL cleartext policy (pure): plain `http://` base URLs are rejected
+ * with [ApiError.CleartextBlocked] unless LAN mode is on (trusted local
+ * network); `https://` is always permitted. Unparseable/blank URLs fall
+ * through to the existing URL parsing in the client (which fails typed).
+ */
+fun validateBaseUrl(baseUrl: String, lanMode: Boolean) {
+    if (lanMode) return
+    val trimmed = baseUrl.trim()
+    if (trimmed.startsWith("http://", ignoreCase = true)) {
+        throw ApiError.CleartextBlocked()
+    }
+}
+
 class RelayApiClient(
     private val baseUrlProvider: () -> String,
     private val credentialProvider: () -> String?,
     http: OkHttpClient,
     requestTimeoutMs: Long = 15_000,
+    private val lanModeProvider: () -> Boolean = { false },
 ) : RelayApi {
 
     private val httpClient: OkHttpClient =
@@ -112,7 +127,9 @@ class RelayApiClient(
         credentialProvider()?.takeIf { it.isNotBlank() }
 
     private fun post(pathSegments: List<String>, jsonBody: String, bearer: String?): Request {
-        val url: HttpUrl = baseUrlProvider().trimEnd('/').toHttpUrl().newBuilder()
+        val baseUrl = baseUrlProvider()
+        validateBaseUrl(baseUrl, lanModeProvider())
+        val url: HttpUrl = baseUrl.trimEnd('/').toHttpUrl().newBuilder()
             .apply { pathSegments.forEach { addPathSegment(it) } }
             .build()
         return Request.Builder()

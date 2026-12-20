@@ -21,10 +21,12 @@ import app.relay.sms.connection.sync.SyncResult
 import app.relay.sms.connection.sync.SyncTrigger
 import app.relay.sms.connection.work.SyncServices
 import app.relay.sms.connection.work.SyncServicesHolder
-import app.relay.sms.connection.work.WorkScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -60,6 +62,11 @@ class GatewayService : LifecycleService() {
 
     private var networkCallbackRegistered = false
 
+    /** Keepalive loop cadence (test seam; production 60s). */
+    internal var heartbeatIntervalMs: Long = HEARTBEAT_INTERVAL_MS
+
+    private var heartbeatJob: Job? = null
+
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             lifecycleScope.launch { runSync(SyncTrigger.MANUAL) }
@@ -78,10 +85,13 @@ class GatewayService : LifecycleService() {
             stopSelf()
             return
         }
-        resolved.clearRevoked()
+        // NOTE: clearRevoked() deliberately NOT called here — it happens in
+        // onStartCommand only after the credential-present check passes,
+        // so a revoked verdict survives a bare service restart.
         resolved.setWsFrameHandler { frame -> onWsFrame(frame) }
         registerNetworkCallback()
         resolved.wsClient.start()
+        startHeartbeatLoop(resolved)
 
         lifecycleScope.launch {
             var wasConnected = false
@@ -122,12 +132,24 @@ class GatewayService : LifecycleService() {
             if (credentialEnc.isNullOrBlank()) {
                 Log.i(TAG, "no credential present code=GATEWAY_NO_CREDENTIAL")
                 stopSelf()
+            } else {
+                // Credential check passed: the gateway is live for the UI
+                // probe and any earlier revoked verdict is stale.
+                resolved.clearRevoked()
+                resolved.setGatewayRunning(true)
             }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        try {
+            services?.setGatewayRunning(false)
+        } catch (e: Exception) {
+            Log.e(TAG, "gateway running reset failed code=GATEWAY_RUNNING_RESET_FAILED")
+        }
         unregisterNetworkCallback()
         services?.setWsFrameHandler(null)
         try {
@@ -165,31 +187,48 @@ class GatewayService : LifecycleService() {
     }
 
     /**
-     * Revocation path (idempotent): mark container revoked state for the
-     * UI, wipe credential + device id, cancel relay work, stop. Queued
-     * outbox/uplink/inbound rows stay put for a future re-pair (SyncEngine
-     * 401 contract).
+     * Periodic heartbeat keepalive: every [heartbeatIntervalMs] (60s in
+     * production) POST a heartbeat only, so the server sees the device as
+     * present between WS doorbells/pulls. A `Revoked` result funnels into
+     * the central revoke path and ends the loop; the job is cancelled in
+     * [onDestroy] (and again on revoke) so it never outlives the service.
+     */
+    private fun startHeartbeatLoop(resolved: SyncServices) {
+        heartbeatJob?.cancel()
+        heartbeatJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(heartbeatIntervalMs)
+                val result = try {
+                    withContext(Dispatchers.IO) { resolved.syncRunner.heartbeatOnly() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "heartbeat failed code=GATEWAY_HEARTBEAT_FAILED")
+                    null
+                }
+                if (result is SyncResult.Revoked) {
+                    onRevokedNow()
+                    break
+                }
+            }
+        }
+    }
+
+    /**
+     * Revocation path (idempotent): delegates to the container's central
+     * [SyncServices.onCredentialRevoked] (mark revoked for the UI, wipe
+     * credential + device id, stop WS, cancel relay work, stop gateway),
+     * then stops this service. Queued outbox/uplink/inbound rows stay put
+     * for a future re-pair (SyncEngine 401 contract).
      */
     private suspend fun onRevokedNow() {
         val resolved = services ?: return
-        resolved.markRevoked()
         try {
-            resolved.prefsStore.setCredentialEnc(null)
-            resolved.prefsStore.setDeviceId(null)
+            resolved.onCredentialRevoked()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "credential wipe failed code=GATEWAY_WIPE_FAILED")
-        }
-        try {
-            resolved.wsClient.stop()
-        } catch (e: Exception) {
-            Log.e(TAG, "ws stop on revoke failed code=GATEWAY_WS_STOP_FAILED")
-        }
-        try {
-            WorkScheduler.cancelAll(applicationContext)
-        } catch (e: Exception) {
-            Log.e(TAG, "cancel work on revoke failed code=GATEWAY_CANCEL_FAILED")
+            Log.e(TAG, "central revoke handling failed code=GATEWAY_REVOKE_FAILED")
         }
         Log.i(TAG, "device revoked code=GATEWAY_REVOKED")
         stopSelf()
@@ -270,6 +309,9 @@ class GatewayService : LifecycleService() {
     companion object {
         const val CHANNEL_ID: String = "relay-gateway"
         const val NOTIFICATION_ID: Int = 9011
+
+        /** Heartbeat keepalive cadence (production). */
+        const val HEARTBEAT_INTERVAL_MS: Long = 60_000L
 
         /** Starts the gateway as a foreground service (API 26+ guard). */
         fun start(context: Context) {

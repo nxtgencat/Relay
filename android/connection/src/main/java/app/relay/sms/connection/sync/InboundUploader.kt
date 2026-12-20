@@ -60,6 +60,12 @@ class InboundUploader(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (isDeadLetterError(e)) {
+                    // Poison rows (400/404): delete + log, no bump-retry.
+                    inboundQueueRepository.delete(row.dedupeKey)
+                    logger("inbound_dead_letter code=${errorCodeOf(e)}")
+                    continue
+                }
                 inboundQueueRepository.bump(
                     row.dedupeKey,
                     nextAt = now + retryBackoffMs(row.attempts, retryAfterSOf(e)),

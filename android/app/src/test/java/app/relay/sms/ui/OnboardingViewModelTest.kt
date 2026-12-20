@@ -65,6 +65,24 @@ class OnboardingViewModelTest {
     }
 
     @Test
+    fun lanMode_flowReflectsInStateAndSetterDelegates() {
+        var setterArg: Boolean? = null
+        val lanFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val vm = OnboardingViewModel(
+            probe,
+            lanMode = lanFlow,
+            setLanModeEnabled = { setterArg = it },
+        )
+        assertFalse(vm.state.value.lanMode)
+
+        lanFlow.value = true
+        assertTrue(vm.state.value.lanMode)
+
+        vm.setLanMode(false)
+        assertEquals(false, setterArg)
+    }
+
+    @Test
     fun requiredList_isFrozenFour() {
         assertEquals(
             listOf(

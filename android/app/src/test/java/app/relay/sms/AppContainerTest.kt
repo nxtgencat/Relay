@@ -9,6 +9,7 @@ import app.relay.sms.connection.sync.SyncResult
 import app.relay.sms.connection.sync.SyncTrigger
 import app.relay.sms.data.prefs.SecretStore
 import app.relay.sms.telephony.SendOutcome
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -163,6 +164,41 @@ class AppContainerTest {
         }
         assertEquals("https://relay.example", container.currentServerUrl())
         assertEquals("rt_dev_test_credential", container.currentCredential())
+    }
+
+    @Test
+    fun formatLogLine_extractsCodeFieldSingleLineSanitized() {
+        assertEquals(
+            """{"unit":"relay","code":"server_5xx"}""",
+            formatLogLine("heartbeat_failed code=server_5xx"),
+        )
+        assertEquals(
+            """{"unit":"relay","code":"credential_revoked"}""",
+            formatLogLine("credential_revoked"),
+        )
+        // Newlines/quotes in the raw message can never break the line.
+        val evil = formatLogLine("x code=ok\"\n{\"injected\":1}")
+        assertTrue(evil.none { it == '\n' })
+        assertEquals("only the unit/code field quotes remain", 8, evil.count { it == '"' })
+        assertTrue(evil.startsWith("""{"unit":"relay","code":""""))
+        assertTrue(evil.endsWith("\"}"))
+    }
+
+    @Test
+    fun onCredentialRevoked_clearsPrefsMarksRevokedIdempotent() = runBlocking {
+        val container = container()
+        container.prefsStore.setCredentialEnc(container.secretStore.seal("rt_dev_test_credential"))
+        container.prefsStore.setDeviceId("dev_1")
+
+        container.onCredentialRevoked()
+        assertTrue(container.revokedState.value)
+        assertEquals(null, container.prefsStore.credentialEnc.first())
+        assertEquals(null, container.prefsStore.deviceId.first())
+
+        // Second call: idempotent no-op (still revoked, prefs still clear).
+        container.onCredentialRevoked()
+        assertTrue(container.revokedState.value)
+        assertEquals(null, container.prefsStore.credentialEnc.first())
     }
 
     @Test

@@ -1,6 +1,8 @@
 package app.relay.sms.ui.onboarding
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 
 /** Frozen onboarding permission set (wire Android freezes + blueprint UNIT.android-app). CAMERA is scan-only and requested from the pairing screen, never here. */
 object OnboardingPermissions {
@@ -28,6 +30,8 @@ data class OnboardingUiState(
     val batteryUnrestricted: Boolean = false,
     val manufacturer: String = "",
     val brand: String = "",
+    /** LAN mode (http:// on a trusted local network); default off. */
+    val lanMode: Boolean = false,
 ) {
     val permissionsDone: Boolean = OnboardingPermissions.REQUIRED.all { it in granted }
 
@@ -37,12 +41,23 @@ data class OnboardingUiState(
 
 class OnboardingViewModel(
     private val probe: OnboardingProbe,
+    lanMode: kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false),
+    private val setLanModeEnabled: (Boolean) -> Unit = {},
 ) : ViewModel() {
     private val backing = kotlinx.coroutines.flow.MutableStateFlow(OnboardingUiState())
 
     val state: kotlinx.coroutines.flow.StateFlow<OnboardingUiState> = backing
 
+    @Volatile
+    private var lanModeEnabled: Boolean = false
+
     init {
+        viewModelScope.launch {
+            lanMode.collect { enabled ->
+                lanModeEnabled = enabled
+                backing.value = backing.value.copy(lanMode = enabled)
+            }
+        }
         refresh()
     }
 
@@ -52,7 +67,12 @@ class OnboardingViewModel(
             batteryUnrestricted = probe.isIgnoringBatteryOptimizations(),
             manufacturer = probe.manufacturer(),
             brand = probe.brand(),
+            lanMode = lanModeEnabled,
         )
+    }
+
+    fun setLanMode(enabled: Boolean) {
+        setLanModeEnabled(enabled)
     }
 }
 

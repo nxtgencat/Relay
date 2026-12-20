@@ -40,8 +40,9 @@ class HomeViewModel(
     lastSyncOk: Flow<Boolean?>,
     private val gatewayStarter: GatewayStarter,
     private val syncRunner: SyncRunner,
-    private val gatewayRunning: () -> Boolean,
+    gatewayRunning: Flow<Boolean>,
     private val onboardingComplete: () -> Boolean,
+    private val onCredentialRevoked: suspend () -> Unit = {},
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -59,15 +60,15 @@ class HomeViewModel(
         viewModelScope.launch {
             lastSyncOk.collect { ok -> _state.update { it.copy(lastSyncOk = ok) } }
         }
+        viewModelScope.launch {
+            gatewayRunning.collect { running -> _state.update { it.copy(gatewayRunning = running) } }
+        }
         refresh()
     }
 
     fun refresh() {
         _state.update {
-            it.copy(
-                gatewayRunning = gatewayRunning(),
-                onboardingIncomplete = !onboardingComplete(),
-            )
+            it.copy(onboardingIncomplete = !onboardingComplete())
         }
     }
 
@@ -98,14 +99,23 @@ class HomeViewModel(
         if (_state.value.syncing) return
         _state.update { it.copy(syncing = true) }
         viewModelScope.launch(dispatcher) {
-            val ok = try {
-                syncRunner.syncNow(SyncTrigger.MANUAL) is SyncResult.Ok
+            val result = try {
+                syncRunner.syncNow(SyncTrigger.MANUAL)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                false
+                null
             }
-            _state.update { it.copy(syncing = false, lastSyncOk = ok) }
+            if (result is SyncResult.Revoked) {
+                try {
+                    onCredentialRevoked()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Best-effort: the engine already wiped prefs (first line).
+                }
+            }
+            _state.update { it.copy(syncing = false, lastSyncOk = result is SyncResult.Ok) }
         }
     }
 }

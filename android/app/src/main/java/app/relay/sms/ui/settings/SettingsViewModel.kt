@@ -18,6 +18,8 @@ data class SettingsUiState(
     /** True while a sealed credential exists; the server URL is then display-only. */
     val paired: Boolean = false,
     val disconnected: Boolean = false,
+    /** LAN mode: permits plain http:// server URLs (trusted local network only). Default off. */
+    val lanMode: Boolean = false,
 )
 
 /**
@@ -47,6 +49,13 @@ class SettingsViewModel(
                 _state.update { it.copy(paired = !enc.isNullOrBlank()) }
             }
         }
+        viewModelScope.launch {
+            prefsStore.lanMode.collect { enabled -> _state.update { it.copy(lanMode = enabled) } }
+        }
+    }
+
+    fun setLanMode(enabled: Boolean) {
+        viewModelScope.launch(dispatcher) { prefsStore.setLanMode(enabled) }
     }
 
     fun saveServerUrl(url: String) {

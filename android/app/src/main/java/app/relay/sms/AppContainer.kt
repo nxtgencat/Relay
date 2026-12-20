@@ -14,6 +14,7 @@ import app.relay.sms.connection.sync.SyncEngine
 import app.relay.sms.connection.sync.SyncResult
 import app.relay.sms.connection.sync.SyncRunner
 import app.relay.sms.connection.work.SyncServices
+import app.relay.sms.connection.work.WorkScheduler
 import app.relay.sms.connection.work.SyncServicesHolder
 import app.relay.sms.data.db.InboundQueueRepository
 import app.relay.sms.data.db.MarkerRepository
@@ -41,6 +42,31 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Production log line format (pure, unit-tested): a single-line JSON-ish
+ * object with `unit` + `code` fields. The code is the caller's `code=…`
+ * token when present, else the first whitespace-delimited token,
+ * sanitized to `[A-Za-z0-9_.-]` (everything else becomes `_`) so quotes,
+ * newlines and stray values can never break the line or leak through the
+ * formatter itself. Call sites already log codes only — bodies, numbers
+ * and tokens are never interpolated (wire freeze) and stay that way.
+ */
+internal fun formatLogLine(message: String): String {
+    val singleLine = message.replace('\n', ' ').replace('\r', ' ')
+    val rawCode = Regex("""code=([A-Za-z0-9_.\-]+)""").find(singleLine)?.groupValues?.get(1)
+        ?: singleLine.substringBefore(' ')
+    val code = rawCode.map { ch ->
+        if (ch.isLetterOrDigit() || ch == '_' || ch == '.' || ch == '-') ch else '_'
+    }.joinToString("").ifBlank { "unknown" }
+    return """{"unit":"relay","code":"$code"}"""
+}
+
+/** Production `(String) -> Unit` logger: formatted single-line JSON-ish via Logcat. */
+internal val productionRelayLogger: (String) -> Unit = { message ->
+    android.util.Log.i("RelaySync", formatLogLine(message))
+}
 
 /**
  * Real [SendHooks] for production dispatch (no permissive stubs):
@@ -136,6 +162,7 @@ class AppContainer(
     // SendHooks keep their runBlocking read (sender runs on IO/Default).
     private val cachedServerUrl = MutableStateFlow<String?>(null)
     private val cachedCredentialEnc = MutableStateFlow<String?>(null)
+    private val cachedLanMode = MutableStateFlow(false)
     private val prefsCacheLoaded = MutableStateFlow(false)
 
     init {
@@ -143,6 +170,7 @@ class AppContainer(
             try {
                 cachedServerUrl.value = prefsStore.serverUrl.first()
                 cachedCredentialEnc.value = prefsStore.credentialEnc.first()
+                cachedLanMode.value = prefsStore.lanMode.first()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -152,6 +180,29 @@ class AppContainer(
             prefsCacheLoaded.value = true
             launch { prefsStore.serverUrl.collect { cachedServerUrl.value = it } }
             launch { prefsStore.credentialEnc.collect { cachedCredentialEnc.value = it } }
+            launch { prefsStore.lanMode.collect { cachedLanMode.value = it } }
+        }
+    }
+
+    /**
+     * LAN-mode setter: persists the pref AND updates the cache
+     * synchronously, so a pairing submit immediately following the
+     * http-warning confirmation sees the new value (no collector race).
+     */
+    suspend fun setLanModeEnabled(enabled: Boolean) {
+        prefsStore.setLanMode(enabled)
+        cachedLanMode.value = enabled
+    }
+
+    /** LAN-mode flag for the API-client cleartext policy (same cache rules as [currentServerUrl]). */
+    internal fun currentLanMode(): Boolean {
+        if (prefsCacheLoaded.value) return cachedLanMode.value
+        return try {
+            runBlocking { prefsStore.lanMode.first() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
         }
     }
 
@@ -167,6 +218,59 @@ class AppContainer(
 
     override fun clearRevoked() {
         _revokedState.value = false
+        revokeHandled.set(false)
+    }
+
+    // --- Gateway-running state for the UI (item: replaces notification probe) ---
+    private val _gatewayRunning = MutableStateFlow(false)
+
+    /** True while the gateway FGS runs (set by the service post-credential-check). */
+    override val gatewayRunning: StateFlow<Boolean> = _gatewayRunning.asStateFlow()
+
+    override fun setGatewayRunning(running: Boolean) {
+        _gatewayRunning.value = running
+    }
+
+    private val revokeHandled = AtomicBoolean(false)
+
+    /**
+     * Central, idempotent credential-revoked handling — the single funnel
+     * for every revoke path (engine 401 callback, worker `Revoked`,
+     * manual-sync `Revoked`, gateway WS/sync/heartbeat revoke): mark the
+     * UI revoked flag, clear the sealed credential + device id from prefs,
+     * stop the WS client, cancel all relay work, stop the gateway. The
+     * engine's own prefs wipe on 401 remains the first line; repeat calls
+     * (e.g. engine callback + worker result) collapse to one execution
+     * until [clearRevoked] (fresh start / re-pair) re-arms it.
+     */
+    override suspend fun onCredentialRevoked() {
+        markRevoked()
+        if (!revokeHandled.compareAndSet(false, true)) return
+        try {
+            prefsStore.setCredentialEnc(null)
+            prefsStore.setDeviceId(null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Logged by unit/code only; the remaining effects still run.
+            android.util.Log.e("RelaySync", formatLogLine("credential_wipe_failed code=${e.javaClass.simpleName}"))
+        }
+        cachedCredentialEnc.value = null
+        try {
+            wsClient.stop()
+        } catch (e: Exception) {
+            android.util.Log.e("RelaySync", formatLogLine("ws_stop_failed code=revoke_ws_stop_failed"))
+        }
+        try {
+            WorkScheduler.cancelAll(appContext)
+        } catch (e: Exception) {
+            android.util.Log.e("RelaySync", formatLogLine("cancel_work_failed code=revoke_cancel_failed"))
+        }
+        try {
+            stopGateway()
+        } catch (e: Exception) {
+            android.util.Log.e("RelaySync", formatLogLine("stop_gateway_failed code=revoke_stop_failed"))
+        }
     }
 
     /** Single WS frame consumer registered by the running GatewayService. */
@@ -196,6 +300,7 @@ class AppContainer(
         baseUrlProvider = { baseUrl },
         credentialProvider = { null },
         http = OkHttpClient(),
+        lanModeProvider = { currentLanMode() },
     )
 
     /** Last completed sync verdict for health/home (true=Ok, false=Failed/Revoked, null=never run). */
@@ -220,7 +325,7 @@ class AppContainer(
             credentialProvider = { currentCredential() },
             onFrame = { frame -> wsFrameHandler?.invoke(frame) },
             scope = appScope,
-            logger = { code -> android.util.Log.d("relay-ws", code) },
+            logger = productionRelayLogger,
         )
     }
 
@@ -236,6 +341,7 @@ class AppContainer(
                 baseUrlProvider = { currentServerUrl() },
                 credentialProvider = { currentCredential() },
                 http = OkHttpClient(),
+                lanModeProvider = { currentLanMode() },
             ),
             prefsStore = prefsStore,
             smsSender = smsSender,
@@ -245,9 +351,11 @@ class AppContainer(
             heartbeatProvider = AndroidHeartbeatProvider(appContext),
             clock = clock,
             wsClient = wsClient,
+            logger = productionRelayLogger,
             onRevoked = {
-                wsClient.stop()
-                markRevoked()
+                // Engine already wiped prefs (first line); the central
+                // handler cancels work + stops the gateway as well.
+                appScope.launch { onCredentialRevoked() }
             },
         )
     }

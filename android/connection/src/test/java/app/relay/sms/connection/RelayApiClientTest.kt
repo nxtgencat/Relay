@@ -38,6 +38,8 @@ class RelayApiClientTest {
             baseUrlProvider = { server.url("/").toString() },
             credentialProvider = { "rt_dev_testcred" },
             http = OkHttpClient(),
+            // MockWebServer is plain http: LAN mode on for the wire-shape tests.
+            lanModeProvider = { true },
         )
     }
 
@@ -293,11 +295,62 @@ class RelayApiClientTest {
     }
 
     @Test
+    fun validateBaseUrl_httpBlockedUnlessLanMode_httpsAlwaysOk() {
+        // Pure policy: http blocked toggle-off, allowed toggle-on, https always.
+        try {
+            app.relay.sms.connection.net.validateBaseUrl("http://192.168.1.10:8080", lanMode = false)
+            fail("expected CleartextBlocked for http with LAN mode off")
+        } catch (e: ApiError.CleartextBlocked) {
+            assertEquals("cleartext_blocked", e.code)
+        }
+        app.relay.sms.connection.net.validateBaseUrl("http://192.168.1.10:8080", lanMode = true)
+        app.relay.sms.connection.net.validateBaseUrl("https://relay.example.com", lanMode = false)
+        app.relay.sms.connection.net.validateBaseUrl("https://relay.example.com", lanMode = true)
+        // Scheme matching is case-insensitive and ignores surrounding space.
+        try {
+            app.relay.sms.connection.net.validateBaseUrl("  HTTP://192.168.1.10 ", lanMode = false)
+            fail("expected CleartextBlocked for uppercase HTTP")
+        } catch (e: ApiError.CleartextBlocked) {
+            // expected
+        }
+    }
+
+    @Test
+    fun httpBaseUrl_blockedClientMakesNoRequest_allowedClientProceeds() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"messages":[]}"""),
+        )
+        val blocked = RelayApiClient(
+            baseUrlProvider = { server.url("/").toString() },
+            credentialProvider = { "rt_dev_testcred" },
+            http = OkHttpClient(),
+            lanModeProvider = { false },
+        )
+        try {
+            blocked.claim(1)
+            fail("expected CleartextBlocked")
+        } catch (e: ApiError.CleartextBlocked) {
+            // expected: validation happens before any network call
+        }
+        assertEquals("no request may leave the device", 0, server.requestCount)
+
+        val allowed = RelayApiClient(
+            baseUrlProvider = { server.url("/").toString() },
+            credentialProvider = { "rt_dev_testcred" },
+            http = OkHttpClient(),
+            lanModeProvider = { true },
+        )
+        allowed.claim(1)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun networkFailure_mapsToNetwork() = runBlocking {
         val deadClient = RelayApiClient(
             baseUrlProvider = { "http://127.0.0.1:1" },
             credentialProvider = { "rt_dev_x" },
             http = OkHttpClient(),
+            lanModeProvider = { true },
         )
         try {
             deadClient.claim(1)

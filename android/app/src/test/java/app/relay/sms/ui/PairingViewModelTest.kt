@@ -83,6 +83,25 @@ class PairingViewModelTest {
     }
 
     @Test
+    fun enableLanModeAndSubmit_setsLanModeBeforeStep1ApiCall() = runBlocking {
+        // The fake API records the persisted LAN flag at call time: the
+        // write must land BEFORE step 1 runs (cleartext policy reads it).
+        var lanModeAtApiCall: Boolean? = null
+        api.completeHandler = {
+            lanModeAtApiCall = prefs.lanMode.first()
+            app.relay.sms.core.PairingCompleteResponse(sasRequired = true)
+        }
+        val vm = vm()
+        val httpPayload = payload.copy(serverUrl = "http://192.168.1.10:8080")
+
+        vm.enableLanModeAndSubmit(httpPayload)
+
+        assertEquals(true, lanModeAtApiCall)
+        assertTrue(prefs.lanMode.first())
+        assertTrue(vm.state.value is PairingUiState.AwaitingSas)
+    }
+
+    @Test
     fun scannedPayload_parsedAndSubmitted() {
         val vm = vm()
         vm.onPayloadScanned(

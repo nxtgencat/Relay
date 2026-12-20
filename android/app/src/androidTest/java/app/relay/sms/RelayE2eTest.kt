@@ -16,7 +16,8 @@ import app.relay.sms.core.computeSasCode
 import app.relay.sms.core.parsePairingPayload
 import app.relay.sms.connection.service.GatewayService
 import app.relay.sms.connection.sync.SyncTrigger
-import app.relay.sms.ui.isGatewayRunning
+// gatewaySeen now reads the container gatewayRunning StateFlow (the
+// notification-presence probe was removed in the M4 review wave).
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
@@ -83,6 +84,10 @@ class RelayE2eTest {
             container.prefsStore.setServerUrl(null)
             container.prefsStore.setDeviceId(null)
             container.prefsStore.setCredentialEnc(null)
+            // The host server is plain http:// on loopback (direct flavor
+            // permits cleartext at the OS level); the client policy still
+            // needs LAN mode on — the same opt-in the pairing warning grants.
+            container.setLanModeEnabled(true)
 
             // (a) Admin session + pairing session creation (raw HTTP in test).
             val loginBody = buildJsonObject { put("password", adminPassword) }.toString()
@@ -245,7 +250,7 @@ class RelayE2eTest {
                     lastErrorCode = fetched.message.errorCode
                     observedServerStates += fetched.message.state
 
-                    if (isGatewayRunning(context)) gatewaySeen = true
+                    if (container.gatewayRunning.value) gatewaySeen = true
                     if (isGatewayServiceRunning(context)) gatewayServiceSeen = true
                     lastNotifIds = runCatching {
                         NotificationManagerCompat.from(context).activeNotifications.map { it.id }
@@ -259,7 +264,7 @@ class RelayE2eTest {
                 // up before the (fast) radio outcome ends the poll.
                 val gatewayDeadline = System.currentTimeMillis() + 15_000
                 while (System.currentTimeMillis() < gatewayDeadline && !gatewaySeen && !gatewayServiceSeen) {
-                    if (isGatewayRunning(context)) gatewaySeen = true
+                    if (container.gatewayRunning.value) gatewaySeen = true
                     if (isGatewayServiceRunning(context)) gatewayServiceSeen = true
                     if (!gatewaySeen && !gatewayServiceSeen) delay(250)
                 }
@@ -285,13 +290,12 @@ class RelayE2eTest {
                 // States/ids only — no bodies, numbers, or credentials (wire freeze).
                 Log.i("RelayE2eDiag", diag)
 
-                // FGS proof: empirically on the API 37 emulator the Health
-                // notification probe (isGatewayRunning/9011) returns empty
-                // even with the service up, while the own-process
-                // running-services entry sees GatewayService — accept
-                // either, both values recorded in diag (see report).
+                // FGS proof: the container gatewayRunning StateFlow (set by
+                // the service itself) or the own-process running-services
+                // entry sees GatewayService — accept either, both values
+                // recorded in diag (see report).
                 assertTrue(
-                    "gateway FGS must be running (notification 9011 or running-service); $diag",
+                    "gateway FGS must be running (gatewayRunning flow or running-service); $diag",
                     gatewaySeen || gatewayServiceSeen,
                 )
 

@@ -80,22 +80,27 @@ class HealthViewModelTest {
         val ws = MutableStateFlow<WsState>(WsState.Connected)
         val hb = MutableStateFlow<Long?>(now - 30_000)
         val sync = MutableStateFlow<Boolean?>(true)
+        val gateway = MutableStateFlow(true)
         val vm = HealthViewModel(
             credentialPresent = cred,
             wsState = ws,
             lastHeartbeatAt = hb,
             lastSyncOk = sync,
-            gatewayRunning = { true },
+            gatewayRunning = gateway,
             batteryUnrestricted = { battery },
             grantedPermissions = { allPerms },
             clock = { now },
         )
         vm.refresh()
         assertEquals(HealthStatus.FAIL, vm.state.value.single { it.id == HealthCheckId.BATTERY }.status)
+        assertEquals(HealthStatus.PASS, vm.state.value.single { it.id == HealthCheckId.GATEWAY }.status)
 
         battery = true
         vm.refresh()
         assertEquals(HealthStatus.PASS, vm.state.value.single { it.id == HealthCheckId.BATTERY }.status)
+
+        gateway.value = false
+        assertEquals(HealthStatus.WARN, vm.state.value.single { it.id == HealthCheckId.GATEWAY }.status)
 
         ws.value = WsState.Revoked
         assertEquals(HealthStatus.FAIL, vm.state.value.single { it.id == HealthCheckId.WEBSOCKET }.status)

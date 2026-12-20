@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import app.relay.sms.core.ClaimedMessage
 import app.relay.sms.core.MarkerState
+import app.relay.sms.core.ReportDimensions
 import app.relay.sms.core.ReportPart
 import app.relay.sms.core.ReportPayload
 import app.relay.sms.core.SubscriptionRef
@@ -198,6 +199,7 @@ class SmsSender(
                 UplinkKind.SENT,
                 parts = List(count) { index -> ReportPart(index = index, result = "ok") },
                 partCount = count,
+                dimension = ReportDimensions.SENT,
             )
             return SendOutcome.SentRecorded(partCount = count)
         }
@@ -231,6 +233,7 @@ class SmsSender(
                 UplinkKind.SENT,
                 parts = listOf(ReportPart(index = part, result = "ok")),
                 partCount = count,
+                dimension = ReportDimensions.SENT,
             )
             return SendOutcome.SentRecorded(partCount = count)
         }
@@ -239,7 +242,7 @@ class SmsSender(
             mapped = ErrorMap.mapSentResult(resultCode),
             partIndex = part,
             partCount = count,
-            dimensionEvents = SENT_DIMENSION_EVENTS,
+            dimension = ReportDimensions.SENT,
         )
     }
 
@@ -267,6 +270,7 @@ class SmsSender(
                 UplinkKind.DELIVERED,
                 parts = listOf(ReportPart(index = part, result = "ok")),
                 partCount = count,
+                dimension = ReportDimensions.DELIVERED,
             )
             return SendOutcome.DeliveredRecorded(partCount = count)
         }
@@ -277,7 +281,7 @@ class SmsSender(
             mapped = mapped,
             partIndex = part,
             partCount = count,
-            dimensionEvents = DELIVERED_DIMENSION_EVENTS,
+            dimension = ReportDimensions.DELIVERED,
         )
     }
 
@@ -310,7 +314,10 @@ class SmsSender(
             markerRepository.setMarkerState(messageId, MarkerState.FAILED)
         }
         val failedParts = partIndices.map { index -> ReportPart(index = index, result = mapped.code) }
-        enqueueReportById(messageId, UplinkKind.FAILED, parts = failedParts, partCount = partCount)
+        enqueueReportById(
+            messageId, UplinkKind.FAILED, parts = failedParts, partCount = partCount,
+            dimension = ReportDimensions.SENT,
+        )
         return SendOutcome.Failed(mapped)
     }
 
@@ -329,12 +336,12 @@ class SmsSender(
         mapped: MappedError,
         partIndex: Int,
         partCount: Int,
-        dimensionEvents: Set<String>,
+        dimension: String,
     ): SendOutcome.Failed {
         val count = partCount.coerceAtLeast(partIndex + 1)
         if (mapped.pauseRequired) pauseGate.trip()
 
-        val aggregated = priorPartResults(messageId, dimensionEvents).toMutableMap()
+        val aggregated = priorPartResults(messageId, dimension).toMutableMap()
         aggregated.putIfAbsent(partIndex, mapped.code)
         val reported = (0 until count).mapNotNull { aggregated[it] }
         val complete = reported.size == count
@@ -351,21 +358,22 @@ class SmsSender(
             UplinkKind.FAILED,
             parts = listOf(ReportPart(index = partIndex, result = mapped.code)),
             partCount = count,
+            dimension = dimension,
         )
         return SendOutcome.Failed(mapped)
     }
 
-    /** Prior per-part results for [messageId] within one report dimension. */
+    /** Prior per-part results for [messageId] within one report [dimension]. */
     private suspend fun priorPartResults(
         messageId: String,
-        dimensionEvents: Set<String>,
+        dimension: String,
     ): Map<Int, String> {
         val results = LinkedHashMap<Int, String>()
         for (row in uplinkQueueRepository.forMessage(messageId)) {
             val payload = runCatching {
                 json.decodeFromString<ReportPayload>(row.payloadJson)
             }.getOrNull() ?: continue
-            if (payload.event !in dimensionEvents) continue
+            if (ReportDimensions.of(payload) != dimension) continue
             for (part in payload.parts) {
                 results.putIfAbsent(part.index, part.result)
             }
@@ -391,6 +399,7 @@ class SmsSender(
             UplinkKind.FAILED,
             parts = List(count) { index -> ReportPart(index = index, result = code) },
             partCount = count,
+            dimension = ReportDimensions.SENT,
         )
     }
 
@@ -399,13 +408,15 @@ class SmsSender(
         kind: UplinkKind,
         parts: List<ReportPart>,
         partCount: Int,
-    ) = enqueueReportById(msg.id, kind, parts, partCount)
+        dimension: String? = null,
+    ) = enqueueReportById(msg.id, kind, parts, partCount, dimension)
 
     private suspend fun enqueueReportById(
         messageId: String,
         kind: UplinkKind,
         parts: List<ReportPart>,
         partCount: Int,
+        dimension: String? = null,
     ) {
         val at = clock()
         val payload = ReportPayload(
@@ -414,6 +425,7 @@ class SmsSender(
             partCount = partCount,
             parts = parts,
             at = at,
+            dimension = dimension,
         )
         uplinkQueueRepository.enqueue(kind, json.encodeToString(payload), nextAt = at)
     }
@@ -451,13 +463,10 @@ class SmsSender(
         const val ACTION_DELIVERY_RESULT: String = "app.relay.sms.telephony.DELIVERY_RESULT"
         const val OK_RESULT: String = "ok"
 
-        // Report events that compose one aggregation dimension. FAILED rows
-        // are shared (a failure report carries no dimension tag of its own);
-        // in practice only one dimension fails at a time — delivery reports
-        // follow a completed sent dimension.
-        val SENT_DIMENSION_EVENTS: Set<String> =
-            setOf(UplinkKind.SENT.wire, UplinkKind.FAILED.wire)
-        val DELIVERED_DIMENSION_EVENTS: Set<String> =
-            setOf(UplinkKind.DELIVERED.wire, UplinkKind.FAILED.wire)
+        // Aggregation dimensions are carried explicitly on each stored
+        // payload (`dimension` field): sent callbacks aggregate against
+        // ReportDimensions.SENT rows, delivery callbacks against
+        // DELIVERED rows — including the delivery-origin FAILED rows the
+        // drainer forwards as wire `delivered`.
     }
 }

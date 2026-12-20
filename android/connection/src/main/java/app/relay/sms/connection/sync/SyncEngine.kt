@@ -22,6 +22,14 @@ import kotlinx.coroutines.sync.withLock
  */
 fun interface SyncRunner {
     suspend fun syncNow(trigger: SyncTrigger): SyncResult
+
+    /**
+     * Heartbeat POST only (the gateway FGS keepalive loop): stamps
+     * `lastHeartbeatAt` on success, runs the same 401 wipe/revoke path as
+     * a full run, and never drains/reports/claims/uploads. Default:
+     * unsupported (fakes that only implement [syncNow] stay valid).
+     */
+    suspend fun heartbeatOnly(): SyncResult = SyncResult.Failed("heartbeat_unsupported")
 }
 
 /** What poked a sync run; every trigger funnels into [SyncEngine.syncNow]. */
@@ -174,20 +182,49 @@ class SyncEngine(
         return waiterResult ?: latest ?: SyncResult.Failed("sync_superseded")
     }
 
+    /**
+     * Heartbeat-only pass for the gateway FGS keepalive loop: POSTs the
+     * heartbeat (and stamps `lastHeartbeatAt`), nothing else. A 401 runs
+     * the same wipe/revoke path as [syncNow]; other failures are logged
+     * and reported as [SyncResult.Failed] (never thrown).
+     */
+    override suspend fun heartbeatOnly(): SyncResult {
+        logger("heartbeat_only")
+        return try {
+            postHeartbeat()
+            SyncResult.Ok(claimed = 0, sent = 0, uploaded = 0, reported = 0)
+        } catch (e: ApiError.Unauthorized401) {
+            wipeAndRevoke()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger("heartbeat_failed code=${errorCodeOf(e)}")
+            SyncResult.Failed(errorCodeOf(e))
+        }
+    }
+
+    /**
+     * One heartbeat POST + stamp. Throws the typed API error on failure
+     * (401 included); stamp failures are logged and swallowed.
+     */
+    private suspend fun postHeartbeat() {
+        api.heartbeat(heartbeatProvider.build())
+        try {
+            prefsStore.setLastHeartbeatAt(clock())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger("heartbeat_stamp_failed code=${errorCodeOf(e)}")
+        }
+    }
+
     private suspend fun runOnce(trigger: SyncTrigger): SyncResult {
         logger("sync_start trigger=$trigger")
         var failureCode: String? = null
 
         // 1. Heartbeat (best-effort; only a 401 aborts, via wipe below).
         try {
-            api.heartbeat(heartbeatProvider.build())
-            try {
-                prefsStore.setLastHeartbeatAt(clock())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logger("heartbeat_stamp_failed code=${errorCodeOf(e)}")
-            }
+            postHeartbeat()
         } catch (e: ApiError.Unauthorized401) {
             return wipeAndRevoke()
         } catch (e: CancellationException) {
@@ -212,9 +249,15 @@ class SyncEngine(
         }
 
         // 3. Claim dispatch: resume stranded outbox, then claim + send.
+        // While a server `retry_after_s` pacing window is active the whole
+        // claim step is skipped (claimed stays 0); heartbeat, uplink drain
+        // and inbound upload above/below still run.
         var claimed = 0
         var sent = 0
         try {
+            if (claimDispatcher.isClaimBlocked()) {
+                logger("claim_skipped code=retry_after_active")
+            } else {
             sent += claimDispatcher.resumeOutbox()
             when (val outcome = claimDispatcher.dispatchClaim()) {
                 is ClaimOutcome.Dispatched -> {
@@ -224,6 +267,7 @@ class SyncEngine(
                 is ClaimOutcome.Failed -> {
                     if (failureCode == null) failureCode = outcome.code
                 }
+            }
             }
         } catch (e: ApiError.Unauthorized401) {
             return wipeAndRevoke()

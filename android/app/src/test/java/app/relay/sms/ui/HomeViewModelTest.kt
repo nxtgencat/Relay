@@ -41,8 +41,9 @@ class HomeViewModelTest {
     private lateinit var prefs: PrefsStore
     private lateinit var starter: FakeStarter
     private lateinit var runner: FakeRunner
-    private var gateway = false
+    private val gatewayFlow = MutableStateFlow(false)
     private var onboardingDone = false
+    private var revokeHandlerCalls = 0
 
     private fun vm(
         ws: MutableStateFlow<WsState> = MutableStateFlow(WsState.Connected),
@@ -54,8 +55,9 @@ class HomeViewModelTest {
         lastSyncOk = MutableStateFlow(null),
         gatewayStarter = starter,
         syncRunner = runner,
-        gatewayRunning = { gateway },
+        gatewayRunning = gatewayFlow,
         onboardingComplete = { onboardingDone },
+        onCredentialRevoked = { revokeHandlerCalls++ },
         dispatcher = UnconfinedTestDispatcher(),
     )
 
@@ -65,8 +67,9 @@ class HomeViewModelTest {
         prefs = PrefsStore(fakePreferencesDataStore())
         starter = FakeStarter()
         runner = FakeRunner()
-        gateway = false
+        gatewayFlow.value = false
         onboardingDone = false
+        revokeHandlerCalls = 0
     }
 
     @After
@@ -84,13 +87,13 @@ class HomeViewModelTest {
 
     @Test
     fun startStopGateway_delegateAndRefreshRunning() {
-        gateway = false
+        gatewayFlow.value = false
         val vm = vm()
+        assertFalse(vm.state.value.gatewayRunning)
         vm.startGateway()
         assertEquals(1, starter.starts)
-        // Producer flips the probe once the service is up; refresh reflects it.
-        gateway = true
-        vm.refresh()
+        // The gateway-running StateFlow flips once the service is up.
+        gatewayFlow.value = true
         assertTrue(vm.state.value.gatewayRunning)
 
         vm.stopGateway()
@@ -112,6 +115,18 @@ class HomeViewModelTest {
         val vm = vm()
         vm.syncNow()
         assertEquals(false, vm.state.value.lastSyncOk)
+    }
+
+    @Test
+    fun syncNow_revokedResultTriggersCentralRevokeHandler() {
+        runner.result = SyncResult.Revoked
+        val vm = vm()
+        vm.syncNow()
+        assertEquals(1, revokeHandlerCalls)
+
+        runner.result = SyncResult.Ok(0, 0, 0, 0)
+        vm.syncNow()
+        assertEquals("ok result must not trigger the revoke handler", 1, revokeHandlerCalls)
     }
 
     @Test

@@ -19,10 +19,11 @@ private const val TAG = "RelaySyncWorker"
  * The trigger travels as input data ([KEY_TRIGGER]); see [WorkScheduler].
  *
  * Result mapping: `Ok` -> success, `Revoked` -> failure (credential already
- * wiped by the engine; never a retry loop, and all relay work is cancelled
- * so the periodic pull cannot resurrect a dead credential), `Failed` ->
- * retry (WorkManager backoff). Catch-all: nothing throws out of [doWork]
- * except cancellation — a worker must never crash the process.
+ * wiped by the engine; the central `onCredentialRevoked` cancels all relay
+ * work so the periodic pull cannot resurrect a dead credential — never a
+ * retry loop), `Failed` -> retry (WorkManager backoff). Catch-all: nothing
+ * throws out of [doWork] except cancellation — a worker must never crash
+ * the process.
  *
  * The engine comes from the application via [SyncServicesHolder] (cast in
  * [servicesProvider]); tests override [servicesProvider] with a fake holder.
@@ -47,13 +48,12 @@ class SyncWorker(
             return when (val result = services.syncRunner.syncNow(trigger)) {
                 is SyncResult.Ok -> Result.success()
                 SyncResult.Revoked -> {
-                    services.markRevoked()
                     try {
-                        WorkScheduler.cancelAll(applicationContext)
+                        services.onCredentialRevoked()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        Log.e(TAG, "cancel work on revoke failed code=SYNC_CANCEL_FAILED")
+                        Log.e(TAG, "central revoke handling failed code=SYNC_REVOKE_FAILED")
                     }
                     Result.failure()
                 }

@@ -1,9 +1,18 @@
 package app.relay.sms
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import app.relay.sms.connection.service.GatewayService
 import app.relay.sms.connection.service.GatewayStarter
 import app.relay.sms.connection.sync.SyncTrigger
 import app.relay.sms.connection.work.SyncServicesHolder
@@ -43,13 +52,14 @@ private val bootScope: CoroutineScope by lazy {
  * a credential, enqueue the same expedited sync anyway (harmless no-op:
  * unpaired sync fails typed and the request ends).
  *
- * Known simplification (recorded in the M4 Task 3 report): the refused-FGS
- * fallback is the expedited worker only — no "tap to reconnect"
- * notification is posted (that would need a POST_NOTIFICATIONS check from
- * the receiver; the periodic pull also heals within 15m).
+ * Refused-FGS fallback (M4 review wave): besides the expedited worker,
+ * a "Relay needs reconnect — tap to open" notification (id 9012, tap ->
+ * [MainActivity]) is posted — but only when POST_NOTIFICATIONS is
+ * granted; otherwise the skip is logged by code.
  *
- * [credentialPresentProvider]/[starterProvider]/[expeditedEnqueuer] are test
- * seams; [handleBoot] is the directly-testable suspend core.
+ * [credentialPresentProvider]/[starterProvider]/[expeditedEnqueuer]/
+ * [reconnectNotifier]/[notificationsGrantedProvider] are test seams;
+ * [handleBoot] is the directly-testable suspend core.
  */
 class BootReceiver : BroadcastReceiver() {
 
@@ -64,6 +74,18 @@ class BootReceiver : BroadcastReceiver() {
 
     internal var expeditedEnqueuer: (Context, SyncTrigger) -> Unit = { context, trigger ->
         WorkScheduler.enqueueExpedited(context, trigger)
+    }
+
+    /** POST_NOTIFICATIONS grant check (API 33+ runtime permission; granted below). Test seam. */
+    internal var notificationsGrantedProvider: (Context) -> Boolean = { context ->
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    /** Refused-FGS reconnect notification poster. Test seam (fake poster). */
+    internal var reconnectNotifier: (Context) -> Unit = { context ->
+        postReconnectNotification(context, notificationsGrantedProvider(context))
     }
 
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -110,8 +132,10 @@ class BootReceiver : BroadcastReceiver() {
                 } catch (e: IllegalStateException) {
                     // Includes ForegroundServiceStartNotAllowedException (API 31+).
                     Log.w(TAG, "FGS start refused code=BOOT_FGS_REFUSED")
+                    notifyReconnectNeeded(context)
                 } catch (e: SecurityException) {
                     Log.w(TAG, "FGS start refused code=BOOT_FGS_REFUSED")
+                    notifyReconnectNeeded(context)
                 } catch (e: Exception) {
                     Log.e(TAG, "FGS start failed code=BOOT_FGS_FAILED")
                 }
@@ -127,4 +151,62 @@ class BootReceiver : BroadcastReceiver() {
             Log.e(TAG, "expedited enqueue failed code=BOOT_ENQUEUE_FAILED")
         }
     }
+
+    /** Best-effort reconnect notification; failures never break the boot fallback. */
+    private fun notifyReconnectNeeded(context: Context) {
+        try {
+            reconnectNotifier(context)
+        } catch (e: Exception) {
+            Log.e(TAG, "reconnect notification failed code=BOOT_RECONNECT_NOTIFY_FAILED")
+        }
+    }
+
+    companion object {
+        /** Frozen notification id for the boot-reconnect fallback. */
+        const val RECONNECT_NOTIFICATION_ID: Int = 9012
+    }
+}
+
+/**
+ * Posts the "Relay needs reconnect — tap to open" notification (id
+ * [BootReceiver.RECONNECT_NOTIFICATION_ID], tap -> MainActivity with an
+ * immutable PendingIntent) when POST_NOTIFICATIONS is granted ([granted]);
+ * otherwise logs the skip by code and posts nothing.
+ */
+internal fun postReconnectNotification(context: Context, granted: Boolean): Boolean {
+    // Runtime permission is re-checked here (not just trusted from the
+    // caller): POST_NOTIFICATIONS is revocable at targetSdk 33+.
+    val runtimeGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+    if (!granted || !runtimeGranted) {
+        Log.w(TAG, "reconnect notification skipped code=BOOT_RECONNECT_NOTIFY_NO_PERMISSION")
+        return false
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        val channel = NotificationChannel(
+            GatewayService.CHANNEL_ID, "Relay gateway", NotificationManager.IMPORTANCE_LOW,
+        )
+        channel.description = "SMS gateway connection"
+        manager.createNotificationChannel(channel)
+    }
+    val openIntent = Intent(context, MainActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val pendingIntent = PendingIntent.getActivity(
+        context,
+        0,
+        openIntent,
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    val notification = NotificationCompat.Builder(context, GatewayService.CHANNEL_ID)
+        .setSmallIcon(android.R.drawable.stat_notify_sync)
+        .setContentTitle("Relay needs reconnect")
+        .setContentText("Relay needs reconnect — tap to open")
+        .setContentIntent(pendingIntent)
+        .setAutoCancel(true)
+        .build()
+    NotificationManagerCompat.from(context).notify(BootReceiver.RECONNECT_NOTIFICATION_ID, notification)
+    return true
 }

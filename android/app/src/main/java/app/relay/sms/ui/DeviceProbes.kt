@@ -6,8 +6,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.telephony.SubscriptionManager
-import androidx.core.app.NotificationManagerCompat
-import app.relay.sms.connection.service.GatewayService
 import app.relay.sms.core.PairingCompleteRequest
 import app.relay.sms.core.Sim
 import app.relay.sms.ui.onboarding.OnboardingPermissions
@@ -45,18 +43,6 @@ fun grantedRequiredPermissions(context: Context): Set<String> =
 fun isBatteryUnrestricted(context: Context): Boolean = try {
     val pm = context.getSystemService(PowerManager::class.java)
     pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
-} catch (e: Exception) {
-    false
-}
-
-/**
- * Gateway FGS probe: the service posts an ongoing foreground notification
- * (id [GatewayService.NOTIFICATION_ID]); its presence in our own active
- * notifications means the service is up. Any failure reads as not running.
- */
-fun isGatewayRunning(context: Context): Boolean = try {
-    NotificationManagerCompat.from(context).activeNotifications
-        .any { it.id == GatewayService.NOTIFICATION_ID }
 } catch (e: Exception) {
     false
 }

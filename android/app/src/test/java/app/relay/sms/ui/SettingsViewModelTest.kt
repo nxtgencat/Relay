@@ -54,6 +54,21 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun lanMode_defaultsOff_togglePersistsAndReflects() = runBlocking {
+        val vm = vm()
+        assertFalse(prefs.lanMode.first())
+        assertFalse(vm.state.value.lanMode)
+
+        vm.setLanMode(true)
+        assertTrue(prefs.lanMode.first())
+        assertTrue(vm.state.value.lanMode)
+
+        vm.setLanMode(false)
+        assertFalse(prefs.lanMode.first())
+        assertFalse(vm.state.value.lanMode)
+    }
+
+    @Test
     fun disconnect_clearsPrefsFiresEffectsAndMarksDisconnected() = runBlocking {
         prefs.setServerUrl("https://relay.example")
         prefs.setDeviceId("dev_1")

@@ -15,6 +15,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,6 +55,13 @@ fun OnboardingScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
+    val localNetworkLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { viewModel.refresh() }
+    val localNetworkGranted =
+        context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+
     // Permission/battery answers come back on resume: re-probe then.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
 
@@ -79,6 +87,50 @@ fun OnboardingScreen(
                 granted = row.permission in state.granted,
                 onResult = { viewModel.refresh() },
             )
+        }
+
+        Text(stringResource(R.string.onboarding_lan_title), style = MaterialTheme.typography.titleMedium)
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.onboarding_lan_body), style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.onboarding_lan_toggle),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = state.lanMode,
+                        onCheckedChange = { enabled ->
+                            viewModel.setLanMode(enabled)
+                            if (enabled) {
+                                localNetworkLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                            }
+                        },
+                    )
+                }
+                if (state.lanMode) {
+                    Text(
+                        stringResource(
+                            if (localNetworkGranted) {
+                                R.string.onboarding_lan_granted
+                            } else {
+                                R.string.onboarding_lan_not_granted
+                            },
+                        ),
+                        color = if (localNetworkGranted) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
         }
 
         Text(stringResource(R.string.onboarding_battery_title), style = MaterialTheme.typography.titleMedium)

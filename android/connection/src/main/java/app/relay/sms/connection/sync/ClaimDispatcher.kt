@@ -61,6 +61,17 @@ class ClaimDispatcher(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val logger: (String) -> Unit = {},
 ) {
+    /**
+     * Epoch-ms (injected [clock] domain) before which claims are paused,
+     * set from a claim response's `retry_after_s`. Zero = not blocked.
+     */
+    @Volatile
+    var nextClaimAllowedAt: Long = 0L
+        private set
+
+    /** True while `now < nextClaimAllowedAt` (server pacing window active). */
+    fun isClaimBlocked(now: Long = clock()): Boolean = now < nextClaimAllowedAt
+
     /** Re-dispatches stranded outbox rows; returns the radio-attempted count. */
     suspend fun resumeOutbox(): Int {
         val rows = outboxRepository.list()
@@ -81,10 +92,14 @@ class ClaimDispatcher(
         return sent
     }
 
-    /** Claims up to [max] and dispatches each FIFO. */
+    /** Claims up to [max] and dispatches each FIFO; early-returns while pacing-blocked. */
     suspend fun dispatchClaim(max: Int = DEFAULT_MAX): ClaimOutcome {
-        val messages = try {
-            api.claim(max).messages
+        if (isClaimBlocked()) {
+            logger("claim_skipped code=retry_after_active")
+            return ClaimOutcome.Dispatched(claimed = 0, sent = 0)
+        }
+        val response = try {
+            api.claim(max)
         } catch (e: ApiError.Unauthorized401) {
             throw e
         } catch (e: CancellationException) {
@@ -93,6 +108,10 @@ class ClaimDispatcher(
             logger("claim_failed code=${errorCodeOf(e)}")
             return ClaimOutcome.Failed(errorCodeOf(e))
         }
+        response.retryAfterS?.let { retryAfterS ->
+            nextClaimAllowedAt = clock() + retryAfterS.coerceAtLeast(0) * 1_000L
+        }
+        val messages = response.messages
         if (messages.isEmpty()) return ClaimOutcome.Dispatched(claimed = 0, sent = 0)
 
         val localDeviceId = deviceIdProvider()

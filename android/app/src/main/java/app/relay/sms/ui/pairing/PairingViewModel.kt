@@ -72,6 +72,8 @@ class PairingViewModel(
     private val deviceInfoProvider: () -> PairingCompleteRequest,
     private val postPairing: () -> Unit,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Persists LAN mode before an http:// submit (container wiring updates its cache synchronously). */
+    private val setLanMode: suspend (Boolean) -> Unit = { enabled -> prefsStore.setLanMode(enabled) },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<PairingUiState>(PairingUiState.Idle)
@@ -109,6 +111,30 @@ class PairingViewModel(
         awaitingCode = null
         _state.value = PairingUiState.Submitting
         viewModelScope.launch(dispatcher) { runStep1(payload) }
+    }
+
+    /**
+     * Confirm path for the plain-http warning dialog: enable LAN mode
+     * FIRST (sequentially, in the same coroutine), then submit — the API
+     * client's cleartext policy reads the flag per call, so the write
+     * must land before step 1 runs.
+     */
+    fun enableLanModeAndSubmit(payload: PairingPayload) {
+        lastPayload = payload
+        awaitingPayload = null
+        awaitingCode = null
+        _state.value = PairingUiState.Submitting
+        viewModelScope.launch(dispatcher) {
+            try {
+                setLanMode(true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Fall through: the client policy will reject http with a
+                // typed error the step-1 mapping surfaces as NETWORK.
+            }
+            runStep1(payload)
+        }
     }
 
     fun confirmSas() {

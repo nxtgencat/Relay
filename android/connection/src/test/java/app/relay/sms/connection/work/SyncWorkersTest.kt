@@ -82,6 +82,10 @@ class SyncWorkersTest {
         assertTrue(result is ListenableWorker.Result.Failure)
         assertTrue(fake.revokedState.value)
         assertTrue(fake.markRevokedCalls >= 1)
+        assertEquals(
+            "worker Revoked must go through the central revoke handler",
+            1, fake.onCredentialRevokedCalls,
+        )
     }
 
     @Test
