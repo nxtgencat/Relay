@@ -13,6 +13,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/**
+ * Fakeable seam over [SyncEngine.syncNow] consumed by the WorkManager
+ * workers and the gateway service (M4 Task 3) via `SyncServices`.
+ */
+fun interface SyncRunner {
+    suspend fun syncNow(trigger: SyncTrigger): SyncResult
+}
+
 /** What poked a sync run; every trigger funnels into [SyncEngine.syncNow]. */
 enum class SyncTrigger {
     WS_DOORBELL,
@@ -85,7 +93,7 @@ class SyncEngine(
     private val wsClient: WsClient? = null,
     private val onRevoked: () -> Unit = {},
     private val logger: (String) -> Unit = {},
-) {
+) : SyncRunner {
     private val claimDispatcher = ClaimDispatcher(
         api = api,
         outboxRepository = outboxRepository,
@@ -122,7 +130,7 @@ class SyncEngine(
      * the holder re-runs once when it sees the flag, and every caller
      * returns the final pass's result.
      */
-    suspend fun syncNow(trigger: SyncTrigger): SyncResult {
+    override suspend fun syncNow(trigger: SyncTrigger): SyncResult {
         if (gate.tryLock()) {
             try {
                 var result = runOnce(trigger)

@@ -3,7 +3,7 @@
 
     <!-- Telephony permissions (wire Android freezes). The runtime
          permission-request UI is M4; RECEIVE_BOOT_COMPLETED is used by
-         the minimal BootReceiver stub (real FGS restart is M4). -->
+         the app-module BootReceiver (M4 Task 3) declared in :app. -->
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
@@ -28,13 +28,7 @@
             android:name="app.relay.sms.telephony.DeliveryResultReceiver"
             android:exported="false" />
 
-        <!-- Minimal boot stub (M4: real FGS restart). -->
-        <receiver
-            android:name="app.relay.sms.telephony.BootReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-        </receiver>
+        <!-- BootReceiver lives in :app (M4 Task 3): its WorkManager fallback
+             needs :connection, which :telephony cannot reference. -->
     </application>
 </manifest>

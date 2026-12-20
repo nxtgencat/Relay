@@ -341,13 +341,3 @@ class DeliveryResultReceiver : BroadcastReceiver() {
     }
 }
 
-/**
- * Minimal boot receiver (M4 owns the real foreground-service restart):
- * registered for `BOOT_COMPLETED` only (wire freeze), exported=true;
- * it only logs that a boot broadcast arrived.
- */
-class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context?, intent: Intent?) {
-        Log.i(RX_TAG, "boot broadcast received code=BOOT_RECEIVED")
-    }
-}

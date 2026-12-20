@@ -132,6 +132,40 @@ class AppContainerTest {
     }
 
     @Test
+    fun revokedState_markAndClear() {
+        val container = container()
+
+        assertFalse(container.revokedState.value)
+        container.markRevoked()
+        assertTrue(container.revokedState.value)
+        container.clearRevoked()
+        assertFalse(container.revokedState.value)
+    }
+
+    @Test
+    fun cachedProviders_reflectPrefsAfterLoad() {
+        val container = container()
+        runBlocking {
+            container.prefsStore.setServerUrl("https://relay.example")
+            container.prefsStore.setCredentialEnc(container.secretStore.seal("rt_dev_test_credential"))
+        }
+
+        // Cached StateFlow providers populate asynchronously in appScope;
+        // poll briefly (no runBlocking on the provider path once loaded).
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            if (container.currentServerUrl() == "https://relay.example" &&
+                container.currentCredential() == "rt_dev_test_credential"
+            ) {
+                return
+            }
+            Thread.sleep(50)
+        }
+        assertEquals("https://relay.example", container.currentServerUrl())
+        assertEquals("rt_dev_test_credential", container.currentCredential())
+    }
+
+    @Test
     fun missingCredentialWithRealHooks_droppedSilently() = runBlocking {
         val container = container()
         container.prefsStore.setCredentialEnc(null)

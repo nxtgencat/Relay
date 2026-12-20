@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- GatewayService default-network callback (also declared by :app;
+         merged duplicates are harmless — library lint needs it here). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Heartbeat SIM inventory (SubscriptionManager active list); also
          declared by :telephony — merged duplicates are harmless. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />

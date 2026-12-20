@@ -1,10 +1,18 @@
 package app.relay.sms
 
 import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
 import app.relay.sms.connection.net.RelayApiClient
 import app.relay.sms.connection.net.WsClient
+import app.relay.sms.connection.net.WsFrame
+import app.relay.sms.connection.service.GatewayService
+import app.relay.sms.connection.service.GatewayStarter
 import app.relay.sms.connection.sync.AndroidHeartbeatProvider
 import app.relay.sms.connection.sync.SyncEngine
+import app.relay.sms.connection.sync.SyncRunner
+import app.relay.sms.connection.work.SyncServices
+import app.relay.sms.connection.work.SyncServicesHolder
 import app.relay.sms.data.db.InboundQueueRepository
 import app.relay.sms.data.db.MarkerRepository
 import app.relay.sms.data.db.OutboxRepository
@@ -22,7 +30,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 
@@ -78,7 +90,7 @@ class AppContainer(
     secretStoreOverride: SecretStore? = null,
     prefsStoreOverride: PrefsStore? = null,
     sendHooksOverride: SendHooks? = null,
-) : ReceiverServices {
+) : ReceiverServices, SyncServicesHolder, SyncServices, GatewayStarter {
     private val appContext: Context = context.applicationContext
 
     val database: RelayDatabase = RelayDatabase.create(appContext)
@@ -93,7 +105,7 @@ class AppContainer(
     override val uplinkQueueRepository: UplinkQueueRepository =
         UplinkQueueRepository(database)
 
-    val prefsStore: PrefsStore = prefsStoreOverride ?: PrefsStore(appContext)
+    override val prefsStore: PrefsStore = prefsStoreOverride ?: PrefsStore(appContext)
 
     val secretStore: SecretStore = secretStoreOverride ?: SecretStore()
 
@@ -103,17 +115,86 @@ class AppContainer(
     /** Process-scope for the lazily-built WS client loop (M4 Task 3 drives start/stop). */
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** This container is its own [SyncServices] (workers/service cast the application to the holder). */
+    override val syncServices: SyncServices get() = this
+
+    override val syncRunner: SyncRunner get() = syncEngine
+
+    // --- Cached prefs (M4 Task 3) -------------------------------------
+    // Base-URL/credential providers below used to runBlocking a DataStore
+    // read per network call. They now read StateFlow caches populated in
+    // [appScope] at init (first load, then continuous collectors), so after
+    // the cold-start load they are safe from ANY thread including main.
+    // Constraint: during the brief cold window (before [prefsCacheLoaded])
+    // the runBlocking fallback must only run on worker/OkHttp threads,
+    // never the UI thread — T4's "Sync now" must call syncNow from a
+    // background scope (the gateway service already hops to IO). The real
+    // SendHooks keep their runBlocking read (sender runs on IO/Default).
+    private val cachedServerUrl = MutableStateFlow<String?>(null)
+    private val cachedCredentialEnc = MutableStateFlow<String?>(null)
+    private val prefsCacheLoaded = MutableStateFlow(false)
+
+    init {
+        appScope.launch {
+            try {
+                cachedServerUrl.value = prefsStore.serverUrl.first()
+                cachedCredentialEnc.value = prefsStore.credentialEnc.first()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Providers stay on the runBlocking fallback until a later
+                // successful first() via the collectors below.
+            }
+            prefsCacheLoaded.value = true
+            launch { prefsStore.serverUrl.collect { cachedServerUrl.value = it } }
+            launch { prefsStore.credentialEnc.collect { cachedCredentialEnc.value = it } }
+        }
+    }
+
+    // --- Revocation state for the UI (M4 Task 3) -----------------------
+    private val _revokedState = MutableStateFlow(false)
+
+    /** True after a 401/`device.revoked` until [clearRevoked] (start/re-pair). */
+    override val revokedState: StateFlow<Boolean> = _revokedState.asStateFlow()
+
+    override fun markRevoked() {
+        _revokedState.value = true
+    }
+
+    override fun clearRevoked() {
+        _revokedState.value = false
+    }
+
+    /** Single WS frame consumer registered by the running GatewayService. */
+    @Volatile
+    private var wsFrameHandler: ((WsFrame) -> Unit)? = null
+
+    override fun setWsFrameHandler(handler: ((WsFrame) -> Unit)?) {
+        wsFrameHandler = handler
+    }
+
+    /** Gateway FGS start (BootReceiver / T4 UI). May throw IllegalStateException when the platform refuses a background FGS start. */
+    override fun startGateway() {
+        clearRevoked()
+        ContextCompat.startForegroundService(appContext, Intent(appContext, GatewayService::class.java))
+    }
+
+    override fun stopGateway() {
+        appContext.stopService(Intent(appContext, GatewayService::class.java))
+    }
+
     /**
      * Device WebSocket (constructed lazily, started by the Task 3 gateway
-     * service). Credential/base-URL providers read prefs fresh per call.
-     * Frame routing (doorbell -> `syncNow`) is Task 3's; until then frames
-     * are dropped here and only the type-code logger is wired.
+     * service). Credential/base-URL providers read the cached prefs (see
+     * cache note above). Frame routing: frames delegate to the handler the
+     * running GatewayService registers via [setWsFrameHandler] (doorbell ->
+     * `syncNow`); with no service running, frames are dropped here.
      */
-    val wsClient: WsClient by lazy {
+    override val wsClient: WsClient by lazy {
         WsClient(
             baseUrlProvider = { currentServerUrl() },
             credentialProvider = { currentCredential() },
-            onFrame = { /* Task 3 GatewayService owns frame routing. */ },
+            onFrame = { frame -> wsFrameHandler?.invoke(frame) },
             scope = appScope,
             logger = { code -> android.util.Log.d("relay-ws", code) },
         )
@@ -140,27 +221,44 @@ class AppContainer(
             heartbeatProvider = AndroidHeartbeatProvider(appContext),
             clock = clock,
             wsClient = wsClient,
-            onRevoked = { wsClient.stop() },
+            onRevoked = {
+                wsClient.stop()
+                markRevoked()
+            },
         )
     }
 
-    /** Fresh server URL per network call; "" (unpaired) fails typed in the client. */
-    private fun currentServerUrl(): String = try {
-        runBlocking { prefsStore.serverUrl.first() } ?: ""
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        ""
-    }
-
-    /** Fresh device credential per network call: prefs blob unsealed, never logged. */
-    private fun currentCredential(): String? {
-        val credentialEnc = try {
-            runBlocking { prefsStore.credentialEnc.first() }
+    /**
+     * Server URL per network call; "" (unpaired) fails typed in the client.
+     * Cached after cold load (any thread); runBlocking fallback only during
+     * the cold window — call from worker/OkHttp threads only, never main.
+     */
+    internal fun currentServerUrl(): String {
+        if (prefsCacheLoaded.value) return cachedServerUrl.value ?: ""
+        return try {
+            runBlocking { prefsStore.serverUrl.first() } ?: ""
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return null
+            ""
+        }
+    }
+
+    /**
+     * Device credential per network call: prefs blob unsealed, never logged.
+     * Same threading constraint as [currentServerUrl] during the cold window.
+     */
+    internal fun currentCredential(): String? {
+        val credentialEnc = if (prefsCacheLoaded.value) {
+            cachedCredentialEnc.value
+        } else {
+            try {
+                runBlocking { prefsStore.credentialEnc.first() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return null
+            }
         }
         if (credentialEnc.isNullOrBlank()) return null
         return secretStore.unseal(credentialEnc)?.takeIf { it.isNotBlank() }

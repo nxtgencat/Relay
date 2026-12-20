@@ -486,15 +486,4 @@ class ReceiversTest {
         }
         assertEquals(0, runBlocking { uplinkRows().size })
     }
-
-    // ---------- BootReceiver ----------
-
-    @Test
-    fun bootReceiver_logsOnlyNoCrash() {
-        val receiver = BootReceiver()
-        receiver.onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
-        assertTrue(
-            ShadowLog.getLogs().any { it.msg.contains("BOOT_RECEIVED") },
-        )
-    }
 }
