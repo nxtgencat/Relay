@@ -5,6 +5,7 @@ import app.relay.sms.core.MarkerState
 import app.relay.sms.core.ReportPayload
 import app.relay.sms.core.SubscriptionRef
 import app.relay.sms.core.UplinkKind
+import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.Json
 
 /**
@@ -77,7 +78,15 @@ class OutboxRepository(
 
     suspend fun list(): List<OutboxEntity> = database.outboxDao().list()
 
+    /** Live rows for the log screen (M4 T4), oldest first, capped. */
+    fun observe(limit: Int = DEFAULT_LIMIT): Flow<List<OutboxEntity>> =
+        database.outboxDao().observe(limit)
+
     suspend fun delete(messageId: String): Boolean = database.outboxDao().delete(messageId) > 0
+
+    private companion object {
+        const val DEFAULT_LIMIT: Int = 100
+    }
 }
 
 /** Durable inbound SMS awaiting upload; deduped on `dedupe_key`. */
@@ -105,12 +114,20 @@ class InboundQueueRepository(
     suspend fun due(now: Long, limit: Int): List<InboundQueueEntity> =
         database.inboundDao().listDue(now, limit)
 
+    /** Live rows for the log screen (M4 T4), capped. */
+    fun observe(limit: Int = DEFAULT_LIMIT): Flow<List<InboundQueueEntity>> =
+        database.inboundDao().observe(limit)
+
     suspend fun delete(dedupeKey: String): Boolean =
         database.inboundDao().delete(dedupeKey) > 0
 
     /** Failure backoff: bumps attempts and reschedules [dedupeKey] to [nextAt]. */
     suspend fun bump(dedupeKey: String, nextAt: Long): Boolean =
         database.inboundDao().incrementAttempts(dedupeKey, nextAt) > 0
+
+    private companion object {
+        const val DEFAULT_LIMIT: Int = 100
+    }
 }
 
 /** Durable device reports (uplink) awaiting upload, in (next_at, id) drain order. */
@@ -146,6 +163,10 @@ class UplinkQueueRepository(
 
     /** All queued reports in insert order, regardless of `next_at`. */
     suspend fun listAll(): List<UplinkQueueEntity> = database.uplinkDao().listAll()
+
+    /** Live rows for the log screen (M4 T4), capped. */
+    fun observe(limit: Int = DEFAULT_LIMIT): Flow<List<UplinkQueueEntity>> =
+        database.uplinkDao().observe(limit)
 
     /** Ack-purge: deletes exactly [ids] (no-op for an empty list). */
     suspend fun ack(ids: Collection<Long>) {

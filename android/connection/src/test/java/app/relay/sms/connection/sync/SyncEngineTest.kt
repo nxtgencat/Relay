@@ -448,10 +448,24 @@ class SyncEngineTest {
 
     @Test
     fun heartbeatPayloadSentVerbatimFromProvider() = runTest {
-        val result = engine().syncNow(SyncTrigger.MANUAL)
+        val syncEngine = engine()
+        val result = syncEngine.syncNow(SyncTrigger.MANUAL)
 
         assertEquals(SyncResult.Ok(claimed = 0, sent = 0, uploaded = 0, reported = 0), result)
         assertEquals(defaultHeartbeat, api.lastHeartbeat)
+        // M4 T4 health input: successful heartbeat stamps lastHeartbeatAt + lastResult.
+        assertEquals(now, prefs.lastHeartbeatAt.first())
+        assertEquals(result, syncEngine.lastResult.value)
+    }
+
+    @Test
+    fun heartbeatFailure_doesNotStampLastHeartbeatAt() = runTest {
+        api.heartbeatHandler = { throw ApiError.Server5xx(500, "server_error") }
+        prefs.setLastHeartbeatAt(null)
+
+        engine().syncNow(SyncTrigger.MANUAL)
+
+        assertNull(prefs.lastHeartbeatAt.first())
     }
 
     @Test

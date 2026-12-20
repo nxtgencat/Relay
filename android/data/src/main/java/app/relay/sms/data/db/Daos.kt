@@ -4,6 +4,7 @@ import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
+import kotlinx.coroutines.flow.Flow
 
 /**
  * Marker DAO. All functions are `suspend` (Room3 requirement).
@@ -40,6 +41,9 @@ interface OutboxDao {
     @Query("SELECT * FROM outbox ORDER BY claimed_at ASC, message_id ASC")
     suspend fun list(): List<OutboxEntity>
 
+    @Query("SELECT * FROM outbox ORDER BY claimed_at ASC, message_id ASC LIMIT :limit")
+    fun observe(limit: Int): Flow<List<OutboxEntity>>
+
     @Query("SELECT * FROM outbox WHERE message_id = :messageId")
     suspend fun findById(messageId: String): OutboxEntity?
 
@@ -62,6 +66,9 @@ interface InboundDao {
             "ORDER BY next_at ASC, rowid ASC LIMIT :limit",
     )
     suspend fun listDue(now: Long, limit: Int): List<InboundQueueEntity>
+
+    @Query("SELECT * FROM inbound_queue ORDER BY next_at ASC, rowid ASC LIMIT :limit")
+    fun observe(limit: Int): Flow<List<InboundQueueEntity>>
 
     @Query("DELETE FROM inbound_queue WHERE dedupe_key = :dedupeKey")
     suspend fun delete(dedupeKey: String): Int
@@ -90,6 +97,9 @@ interface UplinkDao {
      *  id lives only inside the JSON payload, there is no message_id column). */
     @Query("SELECT * FROM uplink_queue ORDER BY id ASC")
     suspend fun listAll(): List<UplinkQueueEntity>
+
+    @Query("SELECT * FROM uplink_queue ORDER BY id ASC LIMIT :limit")
+    fun observe(limit: Int): Flow<List<UplinkQueueEntity>>
 
     @Query("DELETE FROM uplink_queue WHERE id IN (:ids)")
     suspend fun delete(ids: Collection<Long>): Int

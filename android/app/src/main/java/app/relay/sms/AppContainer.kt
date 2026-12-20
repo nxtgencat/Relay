@@ -3,6 +3,7 @@ package app.relay.sms
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import app.relay.sms.connection.net.RelayApi
 import app.relay.sms.connection.net.RelayApiClient
 import app.relay.sms.connection.net.WsClient
 import app.relay.sms.connection.net.WsFrame
@@ -10,6 +11,7 @@ import app.relay.sms.connection.service.GatewayService
 import app.relay.sms.connection.service.GatewayStarter
 import app.relay.sms.connection.sync.AndroidHeartbeatProvider
 import app.relay.sms.connection.sync.SyncEngine
+import app.relay.sms.connection.sync.SyncResult
 import app.relay.sms.connection.sync.SyncRunner
 import app.relay.sms.connection.work.SyncServices
 import app.relay.sms.connection.work.SyncServicesHolder
@@ -32,8 +34,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -181,6 +185,26 @@ class AppContainer(
 
     override fun stopGateway() {
         appContext.stopService(Intent(appContext, GatewayService::class.java))
+    }
+
+    /**
+     * Pairing-step API client bound to a candidate server URL from the QR /
+     * paste flow (unpaired: prefs hold no URL yet, and the device credential
+     * provider must stay empty — pairing endpoints use the one-time secret).
+     */
+    fun pairingApi(baseUrl: String): RelayApi = RelayApiClient(
+        baseUrlProvider = { baseUrl },
+        credentialProvider = { null },
+        http = OkHttpClient(),
+    )
+
+    /** Last completed sync verdict for health/home (true=Ok, false=Failed/Revoked, null=never run). */
+    fun lastSyncOkFlow(): Flow<Boolean?> = syncEngine.lastResult.map { result ->
+        when (result) {
+            null -> null
+            is SyncResult.Ok -> true
+            else -> false
+        }
     }
 
     /**

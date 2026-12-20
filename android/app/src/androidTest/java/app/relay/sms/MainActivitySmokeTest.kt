@@ -20,7 +20,8 @@ class MainActivitySmokeTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun appLaunches_showsGreeting() {
-        composeRule.onNodeWithText("Hello Relay!").assertIsDisplayed()
+    fun appLaunches_showsPairingTitleWhenUnpaired() {
+        // Fresh install (pm clear in ci.sh): no credential -> pairing entry.
+        composeRule.onNodeWithText("Pair this phone").assertIsDisplayed()
     }
 }

@@ -9,6 +9,9 @@ import app.relay.sms.data.db.UplinkQueueRepository
 import app.relay.sms.data.prefs.PrefsStore
 import app.relay.sms.telephony.SmsSender
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -124,6 +127,16 @@ class SyncEngine(
     @Volatile
     private var latest: SyncResult? = null
 
+    private val _lastResult = MutableStateFlow<SyncResult?>(null)
+
+    /** Result of the most recent completed run (null before the first) — UI health input (M4 T4). */
+    val lastResult: StateFlow<SyncResult?> = _lastResult.asStateFlow()
+
+    private fun record(result: SyncResult) {
+        latest = result
+        _lastResult.value = result
+    }
+
     /**
      * Runs one sync pass for [trigger], coalescing concurrent calls:
      * while a pass is in flight, extra callers only set [dirty] and wait;
@@ -134,11 +147,11 @@ class SyncEngine(
         if (gate.tryLock()) {
             try {
                 var result = runOnce(trigger)
-                latest = result
+                record(result)
                 while (dirty) {
                     dirty = false
                     result = runOnce(trigger)
-                    latest = result
+                    record(result)
                 }
                 return result
             } finally {
@@ -155,7 +168,7 @@ class SyncEngine(
             if (dirty) {
                 dirty = false
                 waiterResult = runOnce(trigger)
-                latest = waiterResult
+                record(waiterResult)
             }
         }
         return waiterResult ?: latest ?: SyncResult.Failed("sync_superseded")
@@ -168,6 +181,13 @@ class SyncEngine(
         // 1. Heartbeat (best-effort; only a 401 aborts, via wipe below).
         try {
             api.heartbeat(heartbeatProvider.build())
+            try {
+                prefsStore.setLastHeartbeatAt(clock())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger("heartbeat_stamp_failed code=${errorCodeOf(e)}")
+            }
         } catch (e: ApiError.Unauthorized401) {
             return wipeAndRevoke()
         } catch (e: CancellationException) {

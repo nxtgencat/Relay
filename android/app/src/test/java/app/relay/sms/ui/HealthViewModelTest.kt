@@ -1,0 +1,103 @@
+package app.relay.sms.ui
+
+import app.relay.sms.connection.net.WsState
+import app.relay.sms.ui.health.HealthCheckId
+import app.relay.sms.ui.health.HealthInput
+import app.relay.sms.ui.health.HealthStatus
+import app.relay.sms.ui.health.HealthViewModel
+import app.relay.sms.ui.health.evaluateHealth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+
+class HealthViewModelTest {
+    private val now = 1_000_000_000L
+    private val allPerms = setOf(
+        "android.permission.SEND_SMS",
+        "android.permission.RECEIVE_SMS",
+        "android.permission.READ_PHONE_STATE",
+        "android.permission.POST_NOTIFICATIONS",
+    )
+
+    private fun healthy() = HealthInput(
+        credentialPresent = true,
+        wsState = WsState.Connected,
+        gatewayRunning = true,
+        batteryUnrestricted = true,
+        grantedPermissions = allPerms,
+        lastHeartbeatAt = now - 60_000,
+        lastSyncOk = true,
+    )
+
+    private fun verdict(input: HealthInput, id: HealthCheckId): HealthStatus =
+        evaluateHealth(input, now).single { it.id == id }.status
+
+    @Before
+    fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    @Test
+    fun allHealthy_allPass() {
+        val rows = evaluateHealth(healthy(), now)
+        assertEquals(HealthCheckId.entries.toSet(), rows.map { it.id }.toSet())
+        assertEquals(HealthStatus.PASS, rows.single { it.id == HealthCheckId.WEBSOCKET }.status)
+        assertEquals(HealthStatus.PASS, rows.single { it.id == HealthCheckId.HEARTBEAT }.status)
+        assertEquals(HealthStatus.PASS, rows.single { it.id == HealthCheckId.SERVER }.status)
+    }
+
+    @Test
+    fun verdictTable() {
+        assertEquals(HealthStatus.FAIL, verdict(healthy().copy(credentialPresent = false), HealthCheckId.CREDENTIAL))
+        assertEquals(HealthStatus.FAIL, verdict(healthy().copy(wsState = WsState.Revoked), HealthCheckId.WEBSOCKET))
+        assertEquals(HealthStatus.WARN, verdict(healthy().copy(wsState = WsState.Connecting), HealthCheckId.WEBSOCKET))
+        assertEquals(HealthStatus.WARN, verdict(healthy().copy(wsState = WsState.Disconnected), HealthCheckId.WEBSOCKET))
+        assertEquals(HealthStatus.WARN, verdict(healthy().copy(gatewayRunning = false), HealthCheckId.GATEWAY))
+        assertEquals(HealthStatus.FAIL, verdict(healthy().copy(batteryUnrestricted = false), HealthCheckId.BATTERY))
+        assertEquals(
+            HealthStatus.FAIL,
+            verdict(healthy().copy(grantedPermissions = allPerms - "android.permission.SEND_SMS"), HealthCheckId.PERMISSIONS),
+        )
+        assertEquals(HealthStatus.FAIL, verdict(healthy().copy(lastHeartbeatAt = null), HealthCheckId.HEARTBEAT))
+        // 10 min old: stale-warn window.
+        assertEquals(HealthStatus.WARN, verdict(healthy().copy(lastHeartbeatAt = now - 10 * 60_000), HealthCheckId.HEARTBEAT))
+        assertEquals(HealthStatus.FAIL, verdict(healthy().copy(lastHeartbeatAt = now - 60 * 60_000), HealthCheckId.HEARTBEAT))
+        assertEquals(HealthStatus.FAIL, verdict(healthy().copy(lastSyncOk = false), HealthCheckId.SERVER))
+        assertEquals(HealthStatus.WARN, verdict(healthy().copy(lastSyncOk = null), HealthCheckId.SERVER))
+    }
+
+    @Test
+    fun viewModel_refreshReadsProbesAndFlows() {
+        var battery = false
+        val cred = MutableStateFlow(true)
+        val ws = MutableStateFlow<WsState>(WsState.Connected)
+        val hb = MutableStateFlow<Long?>(now - 30_000)
+        val sync = MutableStateFlow<Boolean?>(true)
+        val vm = HealthViewModel(
+            credentialPresent = cred,
+            wsState = ws,
+            lastHeartbeatAt = hb,
+            lastSyncOk = sync,
+            gatewayRunning = { true },
+            batteryUnrestricted = { battery },
+            grantedPermissions = { allPerms },
+            clock = { now },
+        )
+        vm.refresh()
+        assertEquals(HealthStatus.FAIL, vm.state.value.single { it.id == HealthCheckId.BATTERY }.status)
+
+        battery = true
+        vm.refresh()
+        assertEquals(HealthStatus.PASS, vm.state.value.single { it.id == HealthCheckId.BATTERY }.status)
+
+        ws.value = WsState.Revoked
+        assertEquals(HealthStatus.FAIL, vm.state.value.single { it.id == HealthCheckId.WEBSOCKET }.status)
+    }
+}
