@@ -49,6 +49,91 @@ export class FixedWindowLimiter {
   }
 }
 
+interface TokenBucketState {
+  tokens: number;
+  lastMs: number;
+}
+
+/**
+ * Per-key token bucket (API-key REST limit: 600/min sustained, burst 60):
+ * buckets start full, refill continuously at `perMinute`, and each allowed
+ * request consumes one token. Memory is bounded: once the map exceeds
+ * `maxEntries`, idle buckets (untouched for `idleEvictMs`) are evicted on
+ * the next take; `prune` forces an eviction sweep. Single-process MVP.
+ */
+export class TokenBucketLimiter {
+  private readonly buckets = new Map<string, TokenBucketState>();
+  private readonly perMinute: number;
+  private readonly burst: number;
+  private readonly maxEntries: number;
+  private readonly idleEvictMs: number;
+
+  constructor(
+    perMinute: number,
+    burst: number,
+    opts: {
+      readonly maxEntries?: number;
+      readonly idleEvictMs?: number;
+    } = {},
+  ) {
+    this.perMinute = perMinute;
+    this.burst = burst;
+    this.maxEntries = opts.maxEntries ?? 10_000;
+    this.idleEvictMs = opts.idleEvictMs ?? 60_000;
+  }
+
+  get size(): number {
+    return this.buckets.size;
+  }
+
+  /** Evict buckets idle for at least `idleEvictMs`; returns evict count. */
+  prune(nowMs: number): number {
+    let evicted = 0;
+    for (const [key, state] of this.buckets) {
+      if (nowMs - state.lastMs >= this.idleEvictMs) {
+        this.buckets.delete(key);
+        evicted += 1;
+      }
+    }
+    return evicted;
+  }
+
+  take(key: string, nowMs: number): RateLimitResult {
+    if (this.buckets.size > this.maxEntries) {
+      this.prune(nowMs);
+    }
+    let state = this.buckets.get(key);
+    if (state === undefined) {
+      state = { tokens: this.burst, lastMs: nowMs };
+      this.buckets.set(key, state);
+    } else if (nowMs > state.lastMs) {
+      const refill = ((nowMs - state.lastMs) / 60_000) * this.perMinute;
+      state.tokens = Math.min(this.burst, state.tokens + refill);
+      state.lastMs = nowMs;
+    }
+    if (state.tokens >= 1) {
+      state.tokens -= 1;
+      return { allowed: true, retryAfterS: 0 };
+    }
+    const msUntilToken = ((1 - state.tokens) / this.perMinute) * 60_000;
+    return {
+      allowed: false,
+      retryAfterS: Math.max(1, Math.ceil(msUntilToken / 1000)),
+    };
+  }
+}
+
+/** Production defaults for the per-API-key bucket (wire.md). */
+export const API_RATE_LIMIT_PER_MINUTE = 600;
+export const API_RATE_LIMIT_BURST = 60;
+
+export function apiKeyLimiter(
+  perMinute: number = API_RATE_LIMIT_PER_MINUTE,
+  burst: number = API_RATE_LIMIT_BURST,
+): TokenBucketLimiter {
+  return new TokenBucketLimiter(perMinute, burst);
+}
+
 /** Pairing creation: 5/min/IP (units/server-devices.md, Task 4 handoff). */
 export const PAIRING_CREATE_LIMIT_PER_MIN = 5;
 /** Pairing complete + SAS confirm: 30/min/IP. */

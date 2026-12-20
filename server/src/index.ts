@@ -9,8 +9,9 @@ import { bootstrapAccount } from "./services/devices.ts";
 import type { MessageDeps } from "./services/messages.ts";
 import { sweeperTick } from "./services/sweeper.ts";
 import { WS_BACKPRESSURE_LIMIT, WS_MAX_PAYLOAD_LENGTH } from "./routes/ws.ts";
+import packageJson from "../package.json" with { type: "json" };
 
-const VERSION = "0.1.0";
+const VERSION: string = packageJson.version;
 const SWEEPER_INTERVAL_MS = 30_000;
 
 /**

@@ -46,6 +46,8 @@ describe("loadConfig", () => {
     expect(cfg.webhookTimeoutMs).toBe(10000);
     expect(cfg.logLevel).toBe("info");
     expect(cfg.smsPerMinuteDefault).toBe(30);
+    expect(cfg.apiRateLimitPerMinute).toBe(600);
+    expect(cfg.apiRateLimitBurst).toBe(60);
   });
 
   test("valid env overrides are parsed to typed values", () => {

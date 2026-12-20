@@ -12,6 +12,7 @@ import {
 import { FakeClock } from "../src/lib/clock.ts";
 import { loadConfig, type Config } from "../src/lib/config.ts";
 import { createRealtime } from "../src/lib/realtime.ts";
+import { TokenBucketLimiter } from "../src/lib/ratelimit.ts";
 import {
   bootstrapAccount,
   completePairingStep1,
@@ -50,7 +51,12 @@ interface CallOpts {
   readonly token?: string;
 }
 
-async function setup(opts: { lanMode?: boolean } = {}): Promise<Env> {
+async function setup(
+  opts: {
+    lanMode?: boolean;
+    apiRateLimit?: { readonly perMinute: number; readonly burst: number };
+  } = {},
+): Promise<Env> {
   handle = openDb(":memory:");
   runMigrations(handle);
   const clock = new FakeClock(NOW);
@@ -69,6 +75,9 @@ async function setup(opts: { lanMode?: boolean } = {}): Promise<Env> {
     db: handle.db,
     config,
     clock,
+    ...(opts.apiRateLimit !== undefined
+      ? { apiRateLimit: opts.apiRateLimit }
+      : {}),
   });
   const messageDeps: MessageDeps = { db: handle.db, clock, config };
   return { app, db: handle.db, clock, config, messageDeps };
@@ -218,8 +227,8 @@ describe("realtime publish helpers", () => {
     };
     const realtime = createRealtime(() => fakeServer);
     realtime.publishToDevice("dev_1", {
-      type: "message.doorbell",
-      message_id: "msg_1",
+      type: "messages.available",
+      ids: ["msg_1"],
     });
     realtime.publishToAccount("acc_primary", {
       type: "message.updated",
@@ -228,13 +237,13 @@ describe("realtime publish helpers", () => {
     expect(calls).toHaveLength(2);
     expect(calls[0]?.topic).toBe("device:dev_1");
     expect(calls[0]?.compress).toBe(false);
-    // Wire envelope (catalogs/ws-events.md): {v:1, type, ...} and the
-    // doorbell type is the frozen `messages.available`, mapped at the
-    // realtime boundary from the services' internal `message.doorbell`.
+    // Wire envelope (catalogs/ws-events.md): {v:1, type, ...}; the
+    // sweeper publishes the frozen doorbell `{type, ids}` and the
+    // realtime wrapper adds `v:1`.
     expect(JSON.parse(calls[0]?.data ?? "{}")).toEqual({
       v: 1,
       type: "messages.available",
-      message_id: "msg_1",
+      ids: ["msg_1"],
     });
     expect(calls[1]?.topic).toBe("account:acc_primary");
     expect(calls[1]?.compress).toBeUndefined();
@@ -273,6 +282,54 @@ describe("realtime publish helpers", () => {
     expect(() =>
       realtime.publishToDevice("dev_1", { type: "message.doorbell" }),
     ).not.toThrow();
+  });
+});
+
+// ------------------------------------------------------- per-key rate bucket
+
+describe("TokenBucketLimiter", () => {
+  test("burst trips, refill over time, idle buckets evicted (bounded memory)", () => {
+    const limiter = new TokenBucketLimiter(600, 2, {
+      maxEntries: 2,
+      idleEvictMs: 1000,
+    });
+    expect(limiter.take("k1", 0).allowed).toBe(true);
+    expect(limiter.take("k1", 0).allowed).toBe(true);
+    const denied = limiter.take("k1", 0);
+    expect(denied.allowed).toBe(false);
+    expect(denied.retryAfterS).toBeGreaterThanOrEqual(1);
+    // 600/min = 1 token per 100ms.
+    expect(limiter.take("k1", 100).allowed).toBe(true);
+    // Idle eviction once over capacity.
+    limiter.take("k2", 2000);
+    limiter.take("k3", 2000);
+    // Over capacity with nothing idle yet: recent buckets are kept.
+    expect(limiter.size).toBe(3);
+    // Once k2/k3/k4 go idle, the next take evicts them.
+    limiter.take("k5", 4000);
+    expect(limiter.size).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("per-api-key rate limit route", () => {
+  test("burst trips 429 rate_limited + Retry-After; other key and session unaffected", async () => {
+    const env = await setup({ apiRateLimit: { perMinute: 60, burst: 2 } });
+    const key1 = await makeKey(env, ["sms:read"], "bucket-key-1");
+    const key2 = await makeKey(env, ["sms:read"], "bucket-key-2");
+    for (let i = 0; i < 2; i++) {
+      const ok = await call(env, "GET", "/v1/messages", { token: key1 });
+      expect(ok.status).toBe(200);
+    }
+    const tripped = await call(env, "GET", "/v1/messages", { token: key1 });
+    await expectError(tripped, 429, "rate_limited");
+    expect(
+      Number(tripped.headers.get("retry-after") ?? "0"),
+    ).toBeGreaterThanOrEqual(1);
+    const otherKey = await call(env, "GET", "/v1/messages", { token: key2 });
+    expect(otherKey.status).toBe(200);
+    const cookie = await loginCookie(env);
+    const viaSession = await call(env, "GET", "/v1/messages", { cookie });
+    expect(viaSession.status).toBe(200);
   });
 });
 
@@ -431,6 +488,58 @@ describe("messages routes: validation", () => {
     await expectError(res, 413, "payload_too_large");
     expect(messageCount(env)).toBe(0);
   });
+
+  test("chunked body (no Content-Length) >64KB aborts while streaming -> 413, zero writes", async () => {
+    const env = await setup();
+    const key = await makeKey(env, ["sms:send"]);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("x".repeat(70_000)));
+        controller.close();
+      },
+    });
+    const res = await env.app.fetch(
+      new Request("http://test/v1/messages", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${key}`,
+          "idempotency-key": "chunked-key-001",
+          "content-type": "application/json",
+        },
+        body: stream as unknown as RequestInit["body"],
+      }),
+    );
+    expect(res?.status).toBe(413);
+    const body = await json<{ error: { code: string } }>(res as Response);
+    expect(body.error.code).toBe("payload_too_large");
+    expect(messageCount(env)).toBe(0);
+  });
+
+  test("malformed path escape -> 400 validation_failed (never 500)", async () => {
+    const env = await setup();
+    const res = await env.app.fetch(
+      new Request("http://test/v1/messages/%E0%A4%A"),
+    );
+    expect(res?.status).toBe(400);
+    const body = await json<ErrorBodyShape>(res as Response);
+    expect(body.error.code).toBe("validation_failed");
+  });
+
+  test("DB write failure SQLITE_FULL -> 503 queue_full", async () => {
+    const env = await setup();
+    const key = await makeKey(env, ["sms:send"]);
+    const fakeError = new Error("SQLITE_FULL: database or disk is full");
+    (fakeError as { code?: string }).code = "SQLITE_FULL";
+    (env.db as unknown as { transaction: unknown }).transaction = () => {
+      throw fakeError;
+    };
+    const res = await call(env, "POST", "/v1/messages", {
+      body: { to: PHONE, body: "no room" },
+      headers: { "idempotency-key": "db-full-key-01" },
+      token: key,
+    });
+    await expectError(res, 503, "queue_full");
+  });
 });
 
 describe("messages routes: send/replay, bulk, cancel", () => {
@@ -444,11 +553,31 @@ describe("messages routes: send/replay, bulk, cancel", () => {
     };
     const first = await call(env, "POST", "/v1/messages", opts);
     expect(first.status).toBe(201);
-    const firstBody = await first.json();
+    const firstText = await first.text();
     const replay = await call(env, "POST", "/v1/messages", opts);
     expect(replay.status).toBe(200);
-    const replayBody = await replay.json();
-    expect(replayBody).toEqual(firstBody);
+    const replayText = await replay.text();
+    // Byte-identical raw response body on replay.
+    expect(replayText).toBe(firstText);
+    expect(messageCount(env)).toBe(1);
+  });
+
+  test("concurrent duplicate sends (same key+body): exactly one row, 201+200, identical body bytes", async () => {
+    const env = await setup();
+    const key = await makeKey(env, ["sms:send"]);
+    const opts: CallOpts = {
+      body: { to: PHONE, body: "race me once" },
+      headers: { "idempotency-key": "concurrent-dup-01" },
+      token: key,
+    };
+    const [a, b] = await Promise.all([
+      call(env, "POST", "/v1/messages", opts),
+      call(env, "POST", "/v1/messages", opts),
+    ]);
+    const statuses = [a.status, b.status].sort((x, y) => x - y);
+    expect(statuses).toEqual([200, 201]);
+    const [textA, textB] = await Promise.all([a.text(), b.text()]);
+    expect(textB).toBe(textA);
     expect(messageCount(env)).toBe(1);
   });
 
@@ -1233,8 +1362,8 @@ describe("websocket endpoints", () => {
       // publish via a fresh realtime bound to this server
       const realtime = createRealtime(() => server);
       realtime.publishToDevice(paired.deviceId, {
-        type: "message.doorbell",
-        message_id: "msg_ws_1",
+        type: "messages.available",
+        ids: ["msg_ws_1"],
       });
       await Bun.sleep(200);
       ws.close();
@@ -1248,7 +1377,9 @@ describe("websocket endpoints", () => {
               parsed !== null &&
               (parsed as Record<string, unknown>)["v"] === 1 &&
               (parsed as Record<string, unknown>)["type"] ===
-                "messages.available"
+                "messages.available" &&
+              JSON.stringify((parsed as Record<string, unknown>)["ids"]) ===
+                JSON.stringify(["msg_ws_1"])
             );
           } catch {
             return false;

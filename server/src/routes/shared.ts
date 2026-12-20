@@ -13,10 +13,12 @@ import type { Config } from "../lib/config.ts";
 import { AppError } from "../lib/errors.ts";
 import type { PublishFn } from "../lib/realtime.ts";
 import {
+  apiKeyLimiter,
   loginLimiter,
   pairingCompleteLimiter,
   pairingCreateLimiter,
   type FixedWindowLimiter,
+  type TokenBucketLimiter,
 } from "../lib/ratelimit.ts";
 import {
   apiKeyHeader,
@@ -46,6 +48,8 @@ export interface RouteCtx {
   readonly pairingCreateLimiter: FixedWindowLimiter;
   readonly pairingCompleteLimiter: FixedWindowLimiter;
   readonly loginLimiter: FixedWindowLimiter;
+  /** Per-API-key token bucket (600/min, burst 60 by default). */
+  readonly apiKeyLimiter: TokenBucketLimiter;
 }
 
 /** Structural slice of a Bun server used for WS upgrades + client IP. */
@@ -61,7 +65,15 @@ export function makeCtx(input: {
   readonly clock?: Clock;
   readonly publish?: PublishFn;
   readonly sessionSecret?: string;
+  /** Test/config override for the per-API-key bucket (prod defaults 600/60). */
+  readonly apiRateLimit?: {
+    readonly perMinute: number;
+    readonly burst: number;
+  };
 }): RouteCtx {
+  const perMinute =
+    input.apiRateLimit?.perMinute ?? input.config?.apiRateLimitPerMinute;
+  const burst = input.apiRateLimit?.burst ?? input.config?.apiRateLimitBurst;
   return {
     version: input.version,
     db: input.db,
@@ -72,6 +84,10 @@ export function makeCtx(input: {
     pairingCreateLimiter: pairingCreateLimiter(),
     pairingCompleteLimiter: pairingCompleteLimiter(),
     loginLimiter: loginLimiter(),
+    apiKeyLimiter:
+      perMinute !== undefined && burst !== undefined
+        ? apiKeyLimiter(perMinute, burst)
+        : apiKeyLimiter(),
   };
 }
 
@@ -127,12 +143,28 @@ export function resolveActor(ctx: RouteCtx, req: Request): Actor | null {
   return null;
 }
 
+/**
+ * Consume one token from the per-API-key bucket (api-key actors only;
+ * device/session actors are not bucketed here). Exceeding the bucket is
+ * 429 `rate_limited` with Retry-After (catalogs/errors.md).
+ */
+export function enforceApiKeyRateLimit(ctx: RouteCtx, actor: Actor): void {
+  if (actor.kind !== "api-key") {
+    return;
+  }
+  const result = ctx.apiKeyLimiter.take(actor.keyId, ctx.clock.now());
+  if (!result.allowed) {
+    throw AppError.rateLimited(result.retryAfterS);
+  }
+}
+
 /** Any authenticated actor, else 401 (validation already happened). */
 export function requireActor(ctx: RouteCtx, req: Request): Actor {
   const actor = resolveActor(ctx, req);
   if (actor === null) {
     throw AppError.unauthorized();
   }
+  enforceApiKeyRateLimit(ctx, actor);
   return actor;
 }
 
@@ -145,6 +177,7 @@ export function requireScopeActor(
   const actor = resolveActor(ctx, req);
   requireScope(actor, scope);
   // requireScope throws for null/device actors, so actor is non-null here.
+  enforceApiKeyRateLimit(ctx, actor as Actor);
   return actor as Actor;
 }
 

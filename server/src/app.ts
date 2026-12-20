@@ -76,6 +76,11 @@ export interface AppDeps {
   readonly config?: Config;
   readonly clock?: Clock;
   readonly publish?: PublishFn;
+  /** Override for the per-API-key rate bucket (tests; prod defaults 600/60). */
+  readonly apiRateLimit?: {
+    readonly perMinute: number;
+    readonly burst: number;
+  };
 }
 
 export interface App {
@@ -193,6 +198,36 @@ export const routeTable: readonly RouteDef[] = [
   { method: "GET", pattern: "/v1/events/ws", handler: eventsWsHandler },
 ];
 
+/**
+ * DB write failures that mean "queue backpressure" (catalogs/errors.md
+ * ERR.queue-backpressure): SQLite busy/full/readonly. Walks the cause
+ * chain because Drizzle wraps driver errors.
+ */
+export function isDbWriteBackpressureError(err: unknown): boolean {
+  const pattern =
+    /SQLITE_BUSY|SQLITE_FULL|SQLITE_READONLY|database is locked|database or disk is full|readonly database/i;
+  let current: unknown = err;
+  for (
+    let depth = 0;
+    depth < 5 && current !== null && current !== undefined;
+    depth++
+  ) {
+    if (current instanceof Error) {
+      const code = (current as { code?: unknown }).code;
+      if (typeof code === "string" && pattern.test(code)) {
+        return true;
+      }
+      if (pattern.test(current.message)) {
+        return true;
+      }
+      current = (current as { cause?: unknown }).cause;
+    } else {
+      return typeof current === "string" && pattern.test(current);
+    }
+  }
+  return false;
+}
+
 function matchRoute(
   method: string,
   pathname: string,
@@ -212,7 +247,13 @@ function matchRoute(
       const patternSeg = patternSegs[i] ?? "";
       const pathSeg = pathSegs[i] ?? "";
       if (patternSeg.startsWith(":")) {
-        params[patternSeg.slice(1)] = decodeURIComponent(pathSeg);
+        try {
+          params[patternSeg.slice(1)] = decodeURIComponent(pathSeg);
+        } catch {
+          throw AppError.validation("malformed path escape", {
+            field: "path",
+          });
+        }
       } else if (patternSeg !== pathSeg) {
         matches = false;
         break;
@@ -238,6 +279,9 @@ export function buildApp(deps: AppDeps): App {
     ...(deps.clock !== undefined ? { clock: deps.clock } : {}),
     ...(deps.publish !== undefined ? { publish: deps.publish } : {}),
     ...(sessionSecret !== undefined ? { sessionSecret } : {}),
+    ...(deps.apiRateLimit !== undefined
+      ? { apiRateLimit: deps.apiRateLimit }
+      : {}),
   });
 
   async function fetch(
@@ -261,6 +305,9 @@ export function buildApp(deps: AppDeps): App {
       log.error("unhandled request error", {
         error: err instanceof Error ? err.message : "unknown error",
       });
+      if (isDbWriteBackpressureError(err)) {
+        return errorResponse(AppError.queueBackpressure());
+      }
       return errorResponse(AppError.internal());
     }
   }

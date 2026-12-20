@@ -6,11 +6,15 @@ import {
   getDevice,
   getIdempotencyKey,
   getMessage as getMessageRow,
+  getPairing,
+  getSetting,
   insertDevice,
   insertIdempotencyKey,
   insertMessage,
+  insertPairing,
   insertWebhook,
   listMessageEvents,
+  setSetting,
   updateDevice,
 } from "../src/db/repos.ts";
 import { FakeClock } from "../src/lib/clock.ts";
@@ -343,31 +347,40 @@ describe("sweeper presence", () => {
     addDevice(env, "dev_a", { onlineState: 1, lastSeenAt: NOW });
     addWebhook(env, ["device.offline"]);
     revokeDevice(env.db, "dev_a", env.clock);
+    // Revoke itself forces online_state=0; the sweeper skips revoked
+    // devices entirely (no duplicate device.offline webhook).
+    expect(getDevice(env.db, "dev_a")?.onlineState).toBe(0);
     sweeperTick(env.deps, NOW + 10 * 60_000);
-    expect(getDevice(env.db, "dev_a")?.onlineState).toBe(1);
+    expect(getDevice(env.db, "dev_a")?.onlineState).toBe(0);
     expect(webhookCount("device.offline")).toBe(0);
   });
 });
 
 describe("sweeper doorbell + idempotency purge + robustness", () => {
-  test("pool doorbell publishes to all account device topics once; targeted only to its device", async () => {
+  test("doorbell: one frozen {type:messages.available,ids} publish per topic; pool to all devices, targeted only to its device", async () => {
     const env = await setup();
     addDevice(env, "dev_a");
     addDevice(env, "dev_b");
-    sendMessage(
+    const pool1 = sendMessage(
       env.deps,
       ADMIN,
-      { to: PHONE, body: "pool", scheduled_at: NOW + 60_000 },
+      { to: PHONE, body: "pool-1", scheduled_at: NOW + 60_000 },
       "sw-door-1",
     );
-    sendMessage(
+    const pool2 = sendMessage(
+      env.deps,
+      ADMIN,
+      { to: PHONE, body: "pool-2", scheduled_at: NOW + 60_000 },
+      "sw-door-3",
+    );
+    const targeted = sendMessage(
       env.deps,
       ADMIN,
       {
         to: PHONE,
         body: "targeted",
         device_id: "dev_b",
-        scheduled_at: NOW + 120_000,
+        scheduled_at: NOW + 60_000,
       },
       "sw-door-2",
     );
@@ -376,17 +389,125 @@ describe("sweeper doorbell + idempotency purge + robustness", () => {
     sweeperTick(env.deps, NOW);
     expect(env.published).toHaveLength(0);
 
-    sweeperTick(env.deps, NOW + 60_000);
-    const topics1 = env.published.map((p) => p.topic).sort();
-    expect(topics1).toEqual(["device:dev_a", "device:dev_b"]);
+    const res = sweeperTick(env.deps, NOW + 60_000);
+    expect(res.doorbells).toBe(3);
+    // Exactly one publish per device topic (dev_b gets pool+targeted once).
+    expect(env.published.map((p) => p.topic).sort()).toEqual([
+      "device:dev_a",
+      "device:dev_b",
+    ]);
+    const byTopic = new Map(
+      env.published.map((p) => [p.topic, p.payload] as const),
+    );
+    for (const payload of byTopic.values()) {
+      expect(Object.keys(payload as object).sort()).toEqual(["ids", "type"]);
+      expect((payload as { type: string }).type).toBe("messages.available");
+    }
+    const devAIds = (byTopic.get("device:dev_a") as { ids: string[] }).ids;
+    expect([...devAIds].sort()).toEqual(
+      [pool1.message.id, pool2.message.id].sort(),
+    );
+    const devBIds = (byTopic.get("device:dev_b") as { ids: string[] }).ids;
+    expect([...devBIds].sort()).toEqual(
+      [pool1.message.id, pool2.message.id, targeted.message.id].sort(),
+    );
 
     // Second tick at same time: no republish.
     sweeperTick(env.deps, NOW + 60_000);
     expect(env.published).toHaveLength(2);
-
     sweeperTick(env.deps, NOW + 120_000);
-    expect(env.published).toHaveLength(3);
-    expect(env.published[2]?.topic).toBe("device:dev_b");
+    expect(env.published).toHaveLength(2);
+  });
+
+  test("bulk idempotency purge guard: sent message blocks purge past expires_at; after delivered+7d purged", async () => {
+    const env = await setup();
+    addDevice(env, "dev_a");
+    const bulk = bulkSend(
+      env.deps,
+      ADMIN,
+      { messages: [{ to: PHONE, body: "guard me" }] },
+      "sw-bulk-guard",
+    );
+    const msgId = bulk.results[0]?.message_id;
+    expect(msgId).toBeTruthy();
+    const idem = getIdempotencyKey(env.db, "acc_primary", "sw-bulk-guard");
+    expect(idem?.batchId).toBeTruthy();
+    expect(idem?.expiresAt).toBe(NOW + 7 * 24 * HOUR);
+
+    claimMessages(
+      env.deps,
+      { accountId: "acc_primary", deviceId: "dev_a" },
+      10,
+    );
+    reportOk(env, msgId as string, "sent", [{ index: 0, result: "ok" }], 1);
+    expect(getMessageRow(env.db, msgId as string)?.state).toBe("sent");
+
+    // Past expires_at, but `sent` is non-terminal: row must survive.
+    env.clock.set(NOW + 7 * 24 * HOUR + 1000);
+    const blocked = sweeperTick(env.deps, env.clock.now());
+    expect(blocked.idempotencyPurged).toBe(0);
+    expect(
+      getIdempotencyKey(env.db, "acc_primary", "sw-bulk-guard"),
+    ).toBeDefined();
+
+    reportOk(
+      env,
+      msgId as string,
+      "delivered",
+      [{ index: 0, result: "ok" }],
+      1,
+    );
+    expect(getMessageRow(env.db, msgId as string)?.state).toBe("delivered");
+
+    env.clock.advance(7 * 24 * HOUR);
+    const purged = sweeperTick(env.deps, env.clock.now());
+    expect(purged.idempotencyPurged).toBe(1);
+    expect(
+      getIdempotencyKey(env.db, "acc_primary", "sw-bulk-guard"),
+    ).toBeUndefined();
+  });
+
+  test("pairings phase: past-TTL open pairings expired; pending stashes of expired/used deleted, fresh kept", async () => {
+    const env = await setup();
+    insertPairing(env.db, {
+      id: "pair_old",
+      accountId: "acc_primary",
+      secretHash: "hash-old",
+      state: "open",
+      expiresAt: NOW - 1,
+      createdAt: NOW - 600_000,
+      deviceId: null,
+    });
+    insertPairing(env.db, {
+      id: "pair_used",
+      accountId: "acc_primary",
+      secretHash: "hash-used",
+      state: "used",
+      expiresAt: NOW + 600_000,
+      createdAt: NOW - 1000,
+      deviceId: null,
+    });
+    insertPairing(env.db, {
+      id: "pair_fresh",
+      accountId: "acc_primary",
+      secretHash: "hash-fresh",
+      state: "open",
+      expiresAt: NOW + 600_000,
+      createdAt: NOW - 1000,
+      deviceId: null,
+    });
+    setSetting(env.db, "pairing_pending:pair_old", "{}");
+    setSetting(env.db, "pairing_pending:pair_used", "{}");
+    setSetting(env.db, "pairing_pending:pair_fresh", "{}");
+
+    const res = sweeperTick(env.deps, NOW);
+    expect(res.pairingsExpired).toBe(1);
+    expect(res.pairingPendingPurged).toBe(2);
+    expect(getPairing(env.db, "pair_old")?.state).toBe("expired");
+    expect(getPairing(env.db, "pair_fresh")?.state).toBe("open");
+    expect(getSetting(env.db, "pairing_pending:pair_old")).toBeUndefined();
+    expect(getSetting(env.db, "pairing_pending:pair_used")).toBeUndefined();
+    expect(getSetting(env.db, "pairing_pending:pair_fresh")).toBeDefined();
   });
 
   test("idempotency rows purged once expires_at passes", async () => {

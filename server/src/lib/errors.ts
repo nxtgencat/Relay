@@ -91,6 +91,11 @@ export class AppError extends Error {
     return new AppError(413, "payload_too_large", "payload too large");
   }
 
+  /** DB write failure (busy/full/readonly): ERR.queue-backpressure 503. */
+  static queueBackpressure(): AppError {
+    return new AppError(503, "queue_full", "queue backpressure");
+  }
+
   /** Rate limited; carries `Retry-After` seconds (catalogs/errors.md). */
   static rateLimited(retryAfterS: number): AppError {
     return new AppError(

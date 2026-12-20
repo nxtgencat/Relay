@@ -2,13 +2,18 @@ import type { Logger } from "@logtape/logtape";
 
 import type { Db } from "../db/client.ts";
 import {
+  deleteSetting,
   getDevice,
   getMessage as getMessageRow,
+  getPairing,
   listAllDevices,
+  listExpiredOpenPairings,
   listMessagesByStates,
+  listSettingsByPrefix,
   purgeExpiredIdempotencyKeys,
   purgeStaleBatchIdempotencyKeys,
   updateDevice,
+  updatePairing,
   type DbOrTx,
   type DeviceRow,
   type MessageRow,
@@ -25,7 +30,6 @@ import {
   applyMessageTransition,
   entryAtFor,
   publishMessageUpdatedSafe,
-  toMessageDto,
   type MessageDeps,
   type TransitionOutcome,
 } from "./messages.ts";
@@ -67,6 +71,10 @@ export interface SweeperResult {
   readonly presenceTransitions: number;
   readonly doorbells: number;
   readonly idempotencyPurged: number;
+  /** Open pairings past their TTL moved to `expired` this tick. */
+  readonly pairingsExpired: number;
+  /** Stale `pairing_pending:*` settings rows deleted this tick. */
+  readonly pairingPendingPurged: number;
 }
 
 function logOf(deps: MessageDeps): Logger {
@@ -156,31 +164,90 @@ function doorbellSet(db: Db): Set<string> {
   return set;
 }
 
-function publishDoorbell(deps: MessageDeps, row: MessageRow): void {
+/** Frozen doorbell shape: one publish per device topic, ids capped. */
+export const DOORBELL_MAX_IDS = 100;
+
+/**
+ * Publish doorbells for due pending candidates: exactly ONE publish per
+ * device topic with the frozen payload `{type:"messages.available",
+ * ids:[...]}` (ids capped at 100 per topic; the realtime layer adds
+ * `v:1`). Targeted messages go only to their device's topic; pool
+ * messages go to every (non-revoked) device topic of the account with the
+ * pool ids. No message body/recipient ever rides the doorbell.
+ *
+ * A candidate is marked doorbelled only once its id was included in every
+ * topic it belongs to (so ids beyond the 100 cap are retried next tick).
+ * Returns the number of candidates fully doorbelled this tick.
+ */
+function publishDoorbells(
+  deps: MessageDeps,
+  candidates: readonly MessageRow[],
+  seen: Set<string>,
+): number {
   if (deps.publish === undefined) {
-    return;
+    return 0;
   }
-  const payload = {
-    type: "message.doorbell",
-    message_id: row.id,
-    account_id: row.accountId,
-    message: toMessageDto(row),
-  };
-  // TODO Task 6: realtime topic fan-out is wired through deps.publish;
-  // pool messages go to every account device topic (wire.md nit-fixes).
-  try {
-    if (row.deviceId !== null) {
-      deps.publish(`device:${row.deviceId}`, payload);
-    } else {
-      for (const device of listAllDevices(deps.db)) {
-        if (device.accountId === row.accountId && device.revokedAt === null) {
-          deps.publish(`device:${device.id}`, payload);
-        }
+  const devicesByAccount = new Map<string, DeviceRow[]>();
+  for (const device of listAllDevices(deps.db)) {
+    if (device.revokedAt !== null) {
+      continue;
+    }
+    const list = devicesByAccount.get(device.accountId) ?? [];
+    list.push(device);
+    devicesByAccount.set(device.accountId, list);
+  }
+  const idsByTopic = new Map<string, string[]>();
+  const topicCountById = new Map<string, number>();
+  const includedCountById = new Map<string, number>();
+  for (const candidate of candidates) {
+    const topics =
+      candidate.deviceId !== null
+        ? [`device:${candidate.deviceId}`]
+        : (devicesByAccount.get(candidate.accountId) ?? []).map(
+            (device) => `device:${device.id}`,
+          );
+    if (topics.length === 0) {
+      continue;
+    }
+    topicCountById.set(candidate.id, topics.length);
+    for (const topic of topics) {
+      const ids = idsByTopic.get(topic) ?? [];
+      if (ids.length < DOORBELL_MAX_IDS && !ids.includes(candidate.id)) {
+        ids.push(candidate.id);
+        idsByTopic.set(topic, ids);
+        includedCountById.set(
+          candidate.id,
+          (includedCountById.get(candidate.id) ?? 0) + 1,
+        );
       }
     }
-  } catch (err) {
-    logOf(deps).warn("doorbell publish failed", { error: errText(err) });
   }
+  for (const [topic, ids] of idsByTopic) {
+    if (ids.length === 0) {
+      continue;
+    }
+    try {
+      deps.publish(topic, { type: "messages.available", ids: [...ids] });
+    } catch (err) {
+      logOf(deps).warn("doorbell publish failed", {
+        error: errText(err),
+        topic,
+      });
+    }
+  }
+  let doorbelled = 0;
+  for (const candidate of candidates) {
+    const expected = topicCountById.get(candidate.id);
+    if (
+      expected !== undefined &&
+      expected > 0 &&
+      includedCountById.get(candidate.id) === expected
+    ) {
+      seen.add(candidate.id);
+      doorbelled += 1;
+    }
+  }
+  return doorbelled;
 }
 
 // ------------------------------------------------------------------- tick
@@ -195,6 +262,8 @@ export function sweeperTick(deps: MessageDeps, now: number): SweeperResult {
   let presenceTransitions = 0;
   let doorbells = 0;
   let idempotencyPurged = 0;
+  let pairingsExpired = 0;
+  let pairingPendingPurged = 0;
 
   // -- TTL expiry for pending/claimed (before lease: one transition). ----
   try {
@@ -417,24 +486,58 @@ export function sweeperTick(deps: MessageDeps, now: number): SweeperResult {
   try {
     if (deps.publish !== undefined) {
       const seen = doorbellSet(deps.db);
-      for (const candidate of listMessagesByStates(deps.db, ["pending"], 500)) {
-        if (
-          candidate.direction !== "out" ||
-          candidate.scheduledAt > now ||
-          candidate.expiresAt <= now ||
-          seen.has(candidate.id)
-        ) {
-          continue;
-        }
-        seen.add(candidate.id);
-        publishDoorbell(deps, candidate);
-        doorbells += 1;
-      }
+      const due = listMessagesByStates(deps.db, ["pending"], 500).filter(
+        (candidate) =>
+          candidate.direction === "out" &&
+          candidate.scheduledAt <= now &&
+          candidate.expiresAt > now &&
+          !seen.has(candidate.id),
+      );
+      doorbells += publishDoorbells(deps, due, seen);
     }
   } catch (err) {
     log.error("sweeper phase failed", {
       error: errText(err),
       phase: "doorbell",
+    });
+  }
+
+  // -- Pairings: expire past-TTL open pairings + drop stale pending stashes --
+  try {
+    const PAIRING_BATCH = 100;
+    const outcome = deps.db.transaction(
+      (tx) => {
+        let expired = 0;
+        for (const pairing of listExpiredOpenPairings(tx, now, PAIRING_BATCH)) {
+          updatePairing(tx, pairing.id, { state: "expired" });
+          expired += 1;
+        }
+        let pendingPurged = 0;
+        const prefix = "pairing_pending:";
+        for (const row of listSettingsByPrefix(tx, prefix, PAIRING_BATCH)) {
+          const pairingId = row.key.slice(prefix.length);
+          if (pairingId === "") {
+            continue;
+          }
+          const pairing = getPairing(tx, pairingId);
+          if (
+            pairing !== undefined &&
+            (pairing.state === "expired" || pairing.state === "used")
+          ) {
+            deleteSetting(tx, row.key);
+            pendingPurged += 1;
+          }
+        }
+        return { expired, pendingPurged };
+      },
+      { behavior: "immediate" },
+    );
+    pairingsExpired = outcome.expired;
+    pairingPendingPurged = outcome.pendingPurged;
+  } catch (err) {
+    log.error("sweeper phase failed", {
+      error: errText(err),
+      phase: "pairings",
     });
   }
 
@@ -462,5 +565,7 @@ export function sweeperTick(deps: MessageDeps, now: number): SweeperResult {
     presenceTransitions,
     doorbells,
     idempotencyPurged,
+    pairingsExpired,
+    pairingPendingPurged,
   };
 }

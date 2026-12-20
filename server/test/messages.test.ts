@@ -421,6 +421,56 @@ describe("bulkSend", () => {
     expect(sqlCount("SELECT COUNT(*) AS c FROM messages")).toBe(2);
   });
 
+  test("publishes message.updated per created message after commit; failures and replays publish nothing", async () => {
+    const env = await setup();
+    addDevice(env, "dev_a");
+    const input = {
+      messages: [
+        baseInput({ body: "pub-1" }),
+        { to: "not-a-phone", body: "bad" },
+        baseInput({ body: "pub-2" }),
+      ],
+    };
+    const res = bulkSend(env.deps, ADMIN, input, "idem-bulk-publish");
+    const createdIds = res.results
+      .map((r) => r.message_id)
+      .filter((id): id is string => id !== undefined);
+    expect(createdIds).toHaveLength(2);
+    const updates = env.published.filter(
+      (p) =>
+        typeof p.payload === "object" &&
+        p.payload !== null &&
+        (p.payload as { type?: string }).type === "message.updated",
+    );
+    expect(updates).toHaveLength(2);
+    expect(updates.map((u) => u.topic)).toEqual([
+      "account:acc_primary",
+      "account:acc_primary",
+    ]);
+    const publishedIds = updates
+      .map((u) => (u.payload as { message: { id: string } }).message.id)
+      .sort();
+    expect(publishedIds).toEqual([...createdIds].sort());
+    for (const update of updates) {
+      const payload = update.payload as {
+        type: string;
+        message: { state: string };
+      };
+      expect(Object.keys(payload).sort()).toEqual(["message", "type"]);
+      expect(payload.message.state).toBe("pending");
+    }
+    // Replay publishes nothing new.
+    bulkSend(env.deps, ADMIN, input, "idem-bulk-publish");
+    expect(
+      env.published.filter(
+        (p) =>
+          typeof p.payload === "object" &&
+          p.payload !== null &&
+          (p.payload as { type?: string }).type === "message.updated",
+      ),
+    ).toHaveLength(2);
+  });
+
   test("whole-request schema failures -> 400 (empty / >500)", async () => {
     const env = await setup();
     addDevice(env, "dev_a");
@@ -554,6 +604,8 @@ describe("claimMessages", () => {
     }
     const first = claimMessages(env.deps, devRef("dev_pacing"), 10);
     expect(first.messages).toHaveLength(2);
+    // Partial pacing fill also carries retry_after_s (more eligible work).
+    expect(first.retry_after_s).toBeGreaterThanOrEqual(1);
     const second = claimMessages(env.deps, devRef("dev_pacing"), 10);
     expect(second.messages).toHaveLength(0);
     expect(second.retry_after_s).toBeGreaterThanOrEqual(1);
@@ -561,6 +613,40 @@ describe("claimMessages", () => {
     env.clock.advance(30_000); // 2/min -> one token
     const third = claimMessages(env.deps, devRef("dev_pacing"), 10);
     expect(third.messages).toHaveLength(1);
+  });
+
+  test("starvation: >3*max slot-ineligible pool msgs ahead do not hide eligible ones", async () => {
+    const env = await setup();
+    addDevice(env, "dev_a", { sims: [{ slot: 0, sub_id: 101 }] });
+    // 7 ineligible (slot:1 not on dev_a), due earlier than the eligible pair.
+    for (let i = 0; i < 7; i++) {
+      sendOne(
+        env,
+        { body: `blocked-${i}`, subscription_ref: "slot:1" },
+        `idem-starve-blocked-${i}`,
+      );
+    }
+    const eligibleA = sendOne(
+      env,
+      {
+        body: "eligible-a",
+        subscription_ref: "slot:0",
+        scheduled_at: NOW + 5000,
+      },
+      "idem-starve-a",
+    );
+    const eligibleB = sendOne(
+      env,
+      { body: "eligible-b", scheduled_at: NOW + 5000 },
+      "idem-starve-b",
+    );
+    env.clock.advance(10_000);
+    // max=2: the old max*3=6 fetch window contained only ineligible rows.
+    const claim = claimMessages(env.deps, devRef("dev_a"), 2);
+    expect(claim.messages).toHaveLength(2);
+    expect(claim.messages.map((m) => m.id).sort()).toEqual(
+      [eligibleA.message.id, eligibleB.message.id].sort(),
+    );
   });
 
   test("revoked/unknown device -> 401; max out of range -> 400", async () => {
@@ -981,8 +1067,35 @@ describe("inboundMessage", () => {
     );
     expect(payloadCount).toBe(1);
 
+    // After-commit message.updated mirror (same payload shape as send).
+    const updates = env.published.filter(
+      (p) =>
+        typeof p.payload === "object" &&
+        p.payload !== null &&
+        (p.payload as { type?: string }).type === "message.updated",
+    );
+    expect(updates).toHaveLength(1);
+    expect(updates[0]?.topic).toBe("account:acc_primary");
+    const updatePayload = updates[0]?.payload as {
+      type: string;
+      message: { id: string; state: string; direction: string };
+    };
+    expect(Object.keys(updatePayload).sort()).toEqual(["message", "type"]);
+    expect(updatePayload.message.id).toBe(first.id);
+    expect(updatePayload.message.state).toBe("delivered");
+    expect(updatePayload.message.direction).toBe("in");
+
     const second = inboundMessage(env.deps, devRef("dev_a"), input);
     expect(second).toEqual({ id: first.id, deduplicated: true });
+    // Dedupe replay publishes nothing new.
+    expect(
+      env.published.filter(
+        (p) =>
+          typeof p.payload === "object" &&
+          p.payload !== null &&
+          (p.payload as { type?: string }).type === "message.updated",
+      ),
+    ).toHaveLength(1);
     expect(sqlCount("SELECT COUNT(*) AS c FROM inbound_messages")).toBe(1);
     expect(sqlCount("SELECT COUNT(*) AS c FROM messages")).toBe(1);
     expect(webhookCount("message.received")).toBe(1);

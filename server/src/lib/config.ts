@@ -24,6 +24,10 @@ export interface Config {
   readonly webhookMasterKey: string | undefined;
   readonly sessionSecret: string | undefined;
   readonly smsPerMinuteDefault: number;
+  /** Per-API-key REST token bucket: sustained refill per minute. */
+  readonly apiRateLimitPerMinute: number;
+  /** Per-API-key REST token bucket: burst capacity. */
+  readonly apiRateLimitBurst: number;
 }
 
 function intEnv(min: number, max: number) {
@@ -90,6 +94,8 @@ const envSchema = z.object({
     .min(32, "must be at least 32 characters")
     .optional(),
   RELAY_SMS_PER_MINUTE: intEnv(1, 10000).default(30),
+  RELAY_API_RATE_LIMIT_PER_MINUTE: intEnv(1, 100000).default(600),
+  RELAY_API_RATE_LIMIT_BURST: intEnv(1, 10000).default(60),
 });
 
 /** Empty / whitespace-only env values count as unset (e.g. from .env.example). */
@@ -148,5 +154,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     webhookMasterKey: e.RELAY_WEBHOOK_MASTER_KEY,
     sessionSecret: e.RELAY_SESSION_SECRET,
     smsPerMinuteDefault: e.RELAY_SMS_PER_MINUTE,
+    apiRateLimitPerMinute: e.RELAY_API_RATE_LIMIT_PER_MINUTE,
+    apiRateLimitBurst: e.RELAY_API_RATE_LIMIT_BURST,
   };
 }

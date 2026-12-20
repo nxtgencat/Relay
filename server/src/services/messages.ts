@@ -1128,6 +1128,9 @@ export function bulkSend(
         (tx) => insertCreatedMessage(tx, row, itemNow),
         { behavior: "immediate" },
       );
+      // After this item's transaction commits: same `message.updated`
+      // payload as the single-send path, per created message.
+      publishMessageUpdated(deps, inserted);
       results.push({ index, message_id: inserted.id });
     } catch (err) {
       if (err instanceof AppError) {
@@ -1227,13 +1230,7 @@ export function claimMessages(
     (tx) => {
       const current = resolveDevice(tx, device);
       const sims = parseSims(current.simsJson);
-      const candidates = listClaimCandidates(tx, {
-        accountId: device.accountId,
-        deviceId: device.deviceId,
-        now,
-        limit: max * 3,
-      });
-      const eligible = candidates.filter((row) => {
+      const isSlotEligible = (row: MessageRow): boolean => {
         const ref = row.subscriptionRef;
         if (ref === null || !ref.startsWith("slot:")) {
           return true;
@@ -1241,45 +1238,99 @@ export function claimMessages(
         const slot = Number(ref.slice("slot:".length));
         // Pool slot rule: claiming device inventory must contain the slot.
         return sims !== null && sims.some((s) => s.slot === slot);
-      });
-      const wanted = Math.min(max, allowance, eligible.length);
+      };
+      const wantedTotal = Math.min(max, allowance);
+      const batchSize = max * 3;
       const claimed: MessageRow[] = [];
-      for (const candidate of eligible.slice(0, wanted)) {
-        const evaluated = transition(
-          candidate.state as MsgState,
-          { type: "claim" },
-          {
-            attempts: candidate.attempts,
-            maxAttempts: deps.config.maxSendAttempts,
-            now,
-            expiresAt: candidate.expiresAt,
-          },
-        );
-        if ("error" in evaluated || evaluated.next !== "claimed") {
-          continue;
-        }
-        const claimedRow = claimMessageRow(
-          tx,
-          candidate.id,
-          device.deviceId,
+      const seen = new Set<string>();
+      let eligibleCount = 0;
+      let lastBatchFull = false;
+      // Loop candidate batches (excluding ids already examined) until the
+      // pacing allowance is filled or candidates are exhausted — eligible
+      // messages behind any number of slot-ineligible ones must not starve.
+      while (claimed.length < wantedTotal) {
+        const candidates = listClaimCandidates(tx, {
+          accountId: device.accountId,
+          deviceId: device.deviceId,
           now,
-          now + CLAIM_LEASE_MS,
-        );
-        if (claimedRow === undefined) {
-          continue; // lost a race despite BEGIN IMMEDIATE (other connection)
-        }
-        insertMessageEvent(tx, {
-          id: newId(),
-          messageId: candidate.id,
-          fromState: "pending",
-          toState: "claimed",
-          reason: "claim",
-          at: now,
+          limit: batchSize,
+          excludeIds: [...seen],
         });
-        claimed.push(claimedRow);
+        if (candidates.length === 0) {
+          lastBatchFull = false;
+          break;
+        }
+        lastBatchFull = candidates.length === batchSize;
+        for (const candidate of candidates) {
+          seen.add(candidate.id);
+          if (isSlotEligible(candidate)) {
+            eligibleCount += 1;
+          }
+        }
+        for (const candidate of candidates) {
+          if (claimed.length >= wantedTotal) {
+            break;
+          }
+          if (!isSlotEligible(candidate)) {
+            continue;
+          }
+          const evaluated = transition(
+            candidate.state as MsgState,
+            { type: "claim" },
+            {
+              attempts: candidate.attempts,
+              maxAttempts: deps.config.maxSendAttempts,
+              now,
+              expiresAt: candidate.expiresAt,
+            },
+          );
+          if ("error" in evaluated || evaluated.next !== "claimed") {
+            continue;
+          }
+          const claimedRow = claimMessageRow(
+            tx,
+            candidate.id,
+            device.deviceId,
+            now,
+            now + CLAIM_LEASE_MS,
+          );
+          if (claimedRow === undefined) {
+            continue; // lost a race despite BEGIN IMMEDIATE (other connection)
+          }
+          insertMessageEvent(tx, {
+            id: newId(),
+            messageId: candidate.id,
+            fromState: "pending",
+            toState: "claimed",
+            reason: "claim",
+            at: now,
+          });
+          claimed.push(claimedRow);
+        }
+        if (!lastBatchFull) {
+          break; // candidates exhausted
+        }
+      }
+      // Probe one more batch when no unclaimed eligible row is known yet
+      // (allowance filled at a batch boundary, or allowance was 0 so the
+      // loop never ran): more eligible work may remain undiscovered.
+      let hasMoreEligible = eligibleCount > claimed.length;
+      if (
+        !hasMoreEligible &&
+        claimed.length < max &&
+        claimed.length >= allowance
+      ) {
+        const probe = listClaimCandidates(tx, {
+          accountId: device.accountId,
+          deviceId: device.deviceId,
+          now,
+          limit: batchSize,
+          excludeIds: [...seen],
+        });
+        hasMoreEligible = probe.some(isSlotEligible);
       }
       touchDevice(tx, device.deviceId, now);
-      return { claimed, eligibleCount: eligible.length };
+      return { claimed, eligibleCount, hasMoreEligible };
     },
     { behavior: "immediate" },
   );
@@ -1289,11 +1340,14 @@ export function claimMessages(
   const result: ClaimResult = {
     messages: outcome.claimed.map(toClaimedMessageDto),
   };
-  if (
-    outcome.claimed.length === 0 &&
-    allowance === 0 &&
-    outcome.eligibleCount > 0
-  ) {
+  // Pacing-limited (full or partial): fewer than requested were claimed
+  // because the token allowance ran out while eligible work remains.
+  const pacingLimited =
+    outcome.claimed.length < max &&
+    allowance < max &&
+    outcome.claimed.length >= allowance &&
+    outcome.hasMoreEligible;
+  if (pacingLimited) {
     const retryAfterS = Math.max(
       1,
       Math.ceil(((1 - bucket.tokens) * 60_000) / capacity / 1000),
@@ -1631,7 +1685,7 @@ export function inboundMessage(
   };
 
   try {
-    return deps.db.transaction(
+    const result = deps.db.transaction(
       (tx): InboundResult => {
         const raced = getInboundByDedupe(
           tx,
@@ -1674,6 +1728,12 @@ export function inboundMessage(
       },
       { behavior: "immediate" },
     );
+    // After commit: same `message.updated` payload as the send paths.
+    // Deduplicated replays publish nothing.
+    if (!result.deduplicated) {
+      publishMessageUpdated(deps, mirror);
+    }
+    return result;
   } catch (err) {
     if (isUniqueError(err)) {
       const raced = getInboundByDedupe(

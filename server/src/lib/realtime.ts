@@ -17,9 +17,9 @@ import { getLogger } from "./logger.ts";
  *
  * Wire envelope (catalogs/ws-events.md, frozen): every outgoing frame is
  * `{v:1, type, ...}`. The wrap happens here, at the realtime boundary —
- * services keep emitting their internal payloads (notably the sweeper's
- * `message.doorbell`, which maps to the frozen wire type
- * `messages.available`; other fields pass through unchanged). Wrapping is
+ * services emit payloads without `v` (notably the sweeper doorbell
+ * `{type:"messages.available", ids:[...]}`); a legacy internal
+ * `message.doorbell` type still maps to `messages.available`. Wrapping is
  * idempotent: a payload already carrying `v:1` is not double-wrapped.
  */
 

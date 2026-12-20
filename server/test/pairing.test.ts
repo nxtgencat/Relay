@@ -9,6 +9,8 @@ import {
   getPairing,
   getSetting,
   insertMessage,
+  insertWebhook,
+  updateDevice,
 } from "../src/db/repos.ts";
 import type { Actor } from "../src/lib/auth.ts";
 import { FakeClock } from "../src/lib/clock.ts";
@@ -171,6 +173,17 @@ describe("createPairing", () => {
       () => createPairing(db, "acc_missing", clock),
       404,
       "not_found",
+    );
+  });
+
+  // Independent SAS test vector (expected value NOT derived via
+  // computeSasCode): secret="test-secret-for-sas-vector",
+  // pairing_id="pair_test_123",
+  // HMAC-SHA256(key=secret, msg="relay-sas-v1|pair_test_123") first 4
+  // bytes BE uint32 = 987334709; 987334709 % 1_000_000 = 334709 -> "334709".
+  test("SAS frozen vector: HMAC-SHA256(secret, relay-sas-v1|pairing_id) u32be % 1e6, zero-padded 6", () => {
+    expect(computeSasCode("test-secret-for-sas-vector", "pair_test_123")).toBe(
+      "334709",
     );
   });
 });
@@ -679,10 +692,32 @@ describe("revokeDevice", () => {
       updatedAt: NOW,
     });
 
+    insertWebhook(db, {
+      id: "wh_revoke",
+      accountId: "acc_primary",
+      url: "https://example.test/hook",
+      eventsJson: JSON.stringify(["device.revoked"]),
+      secretEnc: "enc",
+      enabled: 1,
+      createdAt: NOW,
+    });
+    updateDevice(db, paired.deviceId, { onlineState: 1 });
+    const revokedWebhookCount = (): number =>
+      (
+        handle?.sqlite
+          .query(
+            "SELECT COUNT(*) AS c FROM webhook_deliveries WHERE event_type = 'device.revoked'",
+          )
+          .get() as { c: number }
+      ).c;
+
     clock.advance(30_000);
     const revoked = revokeDevice(db, paired.deviceId, clock);
     expect(revoked.revokedAt).toBe(NOW + 30_000);
     expect(revoked.credentialHash).toBeNull();
+    // Same-tx: device.revoked webhook enqueued + online_state forced 0.
+    expect(revoked.onlineState).toBe(0);
+    expect(revokedWebhookCount()).toBe(1);
 
     // Revoked device lookup fails everywhere.
     expect(authenticateDevice(db, paired.credential)).toBeNull();
@@ -719,10 +754,11 @@ describe("revokeDevice", () => {
     expect(msg?.leaseExpiresAt).toBeNull();
     expect(msg?.state).toBe("claimed");
 
-    // Idempotent: second revoke does not move revoked_at.
+    // Idempotent: second revoke does not move revoked_at, no 2nd webhook.
     clock.advance(30_000);
     const again = revokeDevice(db, paired.deviceId, clock);
     expect(again.revokedAt).toBe(NOW + 30_000);
+    expect(revokedWebhookCount()).toBe(1);
   });
 
   test("revoke unknown device -> 404 not_found", async () => {

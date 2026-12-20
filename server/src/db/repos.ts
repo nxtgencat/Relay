@@ -9,8 +9,10 @@ import {
   inArray,
   isNotNull,
   isNull,
+  like,
   lt,
   lte,
+  notInArray,
   or,
 } from "drizzle-orm";
 
@@ -45,6 +47,7 @@ import {
   type MsgState,
   type PairingInsert,
   type PairingRow,
+  type SettingRow,
   type WebhookDeliveryInsert,
   type WebhookDeliveryRow,
   type WebhookInsert,
@@ -210,6 +213,21 @@ export function deletePairing(db: DbOrTx, id: string): void {
   db.delete(pairings).where(eq(pairings.id, id)).run();
 }
 
+/** Sweeper candidates: open pairings past their TTL, oldest expiry first. */
+export function listExpiredOpenPairings(
+  db: DbOrTx,
+  now: number,
+  limit: number,
+): PairingRow[] {
+  return db
+    .select()
+    .from(pairings)
+    .where(and(eq(pairings.state, "open"), lte(pairings.expiresAt, now)))
+    .orderBy(asc(pairings.expiresAt), asc(pairings.id))
+    .limit(limit)
+    .all();
+}
+
 // ---------------------------------------------------------------- messages
 
 export function insertMessage(db: DbOrTx, row: MessageInsert): MessageRow {
@@ -263,21 +281,25 @@ export function listClaimCandidates(
     readonly deviceId: string;
     readonly now: number;
     readonly limit: number;
+    /** Ids already examined by the caller (claim loop batches). */
+    readonly excludeIds?: readonly string[];
   },
 ): MessageRow[] {
+  const conditions = [
+    eq(messages.accountId, opts.accountId),
+    eq(messages.state, "pending"),
+    lte(messages.scheduledAt, opts.now),
+    gt(messages.expiresAt, opts.now),
+    eq(messages.direction, "out"),
+    or(eq(messages.deviceId, opts.deviceId), isNull(messages.deviceId)),
+  ];
+  if (opts.excludeIds !== undefined && opts.excludeIds.length > 0) {
+    conditions.push(notInArray(messages.id, [...opts.excludeIds]));
+  }
   return db
     .select()
     .from(messages)
-    .where(
-      and(
-        eq(messages.accountId, opts.accountId),
-        eq(messages.state, "pending"),
-        lte(messages.scheduledAt, opts.now),
-        gt(messages.expiresAt, opts.now),
-        eq(messages.direction, "out"),
-        or(eq(messages.deviceId, opts.deviceId), isNull(messages.deviceId)),
-      ),
-    )
+    .where(and(...conditions))
     .orderBy(asc(messages.scheduledAt), asc(messages.id))
     .limit(opts.limit)
     .all();
@@ -617,13 +639,88 @@ export function updateIdempotencyKey(
     .get();
 }
 
-/** Sweeper purge: delete idempotency rows whose replay window has ended. */
+const TERMINAL_MSG_STATES: ReadonlySet<string> = new Set([
+  "delivered",
+  "failed",
+  "expired",
+  "cancelled",
+]);
+
+/**
+ * Purge guard: a row may be purged only when every linked message is
+ * terminal (`sent` counts as non-terminal — delivery may still arrive).
+ * Singles link via `message_id`; bulk batches link via the message ids in
+ * the stored `response_json` snapshot. A missing message row (already
+ * retention-deleted) does not block the purge; an unparseable bulk
+ * snapshot fails closed (row kept).
+ */
+function linkedMessagesTerminal(db: DbOrTx, row: IdempotencyKeyRow): boolean {
+  if (row.messageId !== null) {
+    const message = getMessage(db, row.messageId);
+    return message === undefined || TERMINAL_MSG_STATES.has(message.state);
+  }
+  if (row.batchId !== null) {
+    if (row.responseJson === null) {
+      return false;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.responseJson) as unknown;
+    } catch {
+      return false;
+    }
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      !Array.isArray((parsed as Record<string, unknown>)["results"])
+    ) {
+      return false;
+    }
+    const results = (parsed as Record<string, unknown>)["results"] as unknown[];
+    for (const item of results) {
+      if (typeof item !== "object" || item === null) {
+        continue;
+      }
+      const messageId = (item as Record<string, unknown>)["message_id"];
+      if (typeof messageId !== "string") {
+        continue;
+      }
+      const message = getMessage(db, messageId);
+      if (message !== undefined && !TERMINAL_MSG_STATES.has(message.state)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return true;
+}
+
+/**
+ * Sweeper purge: delete idempotency rows whose replay window has ended
+ * AND whose linked messages are all terminal (see guard above).
+ */
 export function purgeExpiredIdempotencyKeys(db: DbOrTx, now: number): number {
-  return db
-    .delete(idempotencyKeys)
+  const candidates = db
+    .select()
+    .from(idempotencyKeys)
     .where(lte(idempotencyKeys.expiresAt, now))
-    .returning()
-    .all().length;
+    .all();
+  let purged = 0;
+  for (const row of candidates) {
+    if (!linkedMessagesTerminal(db, row)) {
+      continue;
+    }
+    db.delete(idempotencyKeys)
+      .where(
+        and(
+          eq(idempotencyKeys.accountId, row.accountId),
+          eq(idempotencyKeys.key, row.key),
+        ),
+      )
+      .run();
+    purged += 1;
+  }
+  return purged;
 }
 
 /**
@@ -772,4 +869,19 @@ export function setSetting(db: DbOrTx, key: string, value: string): void {
 
 export function deleteSetting(db: DbOrTx, key: string): void {
   db.delete(settings).where(eq(settings.key, key)).run();
+}
+
+/** Settings rows whose key starts with `prefix` (sweeper cleanup scans). */
+export function listSettingsByPrefix(
+  db: DbOrTx,
+  prefix: string,
+  limit: number,
+): SettingRow[] {
+  return db
+    .select()
+    .from(settings)
+    .where(like(settings.key, `${prefix}%`))
+    .orderBy(asc(settings.key))
+    .limit(limit)
+    .all();
 }

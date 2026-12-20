@@ -12,7 +12,38 @@ import { AppError } from "./errors.ts";
 
 export const MAX_BODY_BYTES = 64 * 1024;
 
-const encoder = new TextEncoder();
+/**
+ * Stream-read the body counting bytes; abort (and cancel the reader) as
+ * soon as the 64KB cap is exceeded, so a chunked request without
+ * Content-Length cannot buffer unbounded input before the check.
+ */
+async function readBodyWithCap(req: Request): Promise<string> {
+  if (req.body === null) {
+    return "";
+  }
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw AppError.payloadTooLarge();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
 
 /**
  * Read + JSON-parse a request body under the 64KB cap, then validate it
@@ -31,10 +62,7 @@ export async function parseJsonBody<T>(
       throw AppError.payloadTooLarge();
     }
   }
-  const text = await req.text();
-  if (encoder.encode(text).byteLength > MAX_BODY_BYTES) {
-    throw AppError.payloadTooLarge();
-  }
+  const text = await readBodyWithCap(req);
   if (text.trim() === "") {
     if (opts.allowEmpty === true) {
       return parseWith(schema, {});

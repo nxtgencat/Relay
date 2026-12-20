@@ -26,6 +26,7 @@ import type { Config } from "../lib/config.ts";
 import { AppError } from "../lib/errors.ts";
 import { newId } from "../lib/ids.ts";
 import { hashToken, newToken, secretEquals } from "../lib/tokens.ts";
+import { enqueueEvents } from "./webhooks.ts";
 
 /**
  * Devices service (UNIT.server-devices, wire.md §Credentials): first-boot
@@ -504,10 +505,13 @@ export function deviceSelfRotate(
 
 /**
  * Revoke a device in one transaction: `revoked_at` set, credential hash
- * cleared (old plaintext stops authenticating), and lease fields cleared
- * on its `claimed` messages. The `claimed -> pending` state release proper
- * is applied by the Task 5 state machine/sweeper revoked-event path.
- * Idempotent: re-revoking keeps the original `revoked_at`.
+ * cleared (old plaintext stops authenticating), `online_state` forced to
+ * 0, lease fields cleared on its `claimed` messages, and a
+ * `device.revoked` webhook enqueued for matching account webhooks. The
+ * `claimed -> pending` state release proper is applied by the Task 5
+ * state machine/sweeper revoked-event path.
+ * Idempotent: re-revoking keeps the original `revoked_at` and enqueues
+ * no second webhook.
  */
 export function revokeDevice(
   db: Db,
@@ -527,8 +531,16 @@ export function revokeDevice(
       const updated = updateDevice(tx, deviceId, {
         revokedAt: now,
         credentialHash: null,
+        onlineState: 0,
       });
       clearClaimsForDevice(tx, deviceId, now);
+      enqueueEvents(tx, row.accountId, [
+        {
+          type: "device.revoked",
+          at: now,
+          deviceId,
+        },
+      ]);
       return updated ?? row;
     },
     { behavior: "immediate" },
