@@ -19,7 +19,8 @@ data class MappedError(
  *   terminal `RADIO_UNKNOWN`. LIMIT_EXCEEDED also trips the sender pause gate.
  * - synchronous exceptions: SecurityException -> terminal `PERMISSION_DENIED`,
  *   IllegalArgumentException -> terminal `INVALID_DESTINATION`, anything else
- *   -> terminal `RADIO_EXCEPTION`.
+ *   by cause (Round-3): radio-unavailable -> retryable `RADIO_OFF`, other ->
+ *   terminal `RADIO_EXCEPTION`.
  *
  * Constant names verified against the SDK 37 stubs (`android.jar`):
  * `RESULT_ERROR_FDN_CHECK_FAILURE` is the FDN sent-result code.
@@ -52,6 +53,28 @@ object ErrorMap {
         is IllegalArgumentException ->
             MappedError(WireErrorCodes.INVALID_DESTINATION, retryable = false)
         else ->
-            MappedError(WireErrorCodes.RADIO_EXCEPTION, retryable = false)
+            if (indicatesRadioUnavailable(e)) {
+                MappedError(WireErrorCodes.RADIO_OFF, retryable = true)
+            } else {
+                MappedError(WireErrorCodes.RADIO_EXCEPTION, retryable = false)
+            }
     }
+
+    /**
+     * Radio-unavailable heuristic for otherwise-unmapped sync exceptions.
+     *
+     * The framework exposes no typed "radio off" exception for a synchronous
+     * `SmsManager` send, so the Round-3 freeze maps by cause instead: walk
+     * the exception's cause chain and treat any message containing "radio"
+     * (case-insensitive — covering `RadioNotAvailable`, `RADIO_OFF`, ...)
+     * as radio-unavailable. Trade-offs, accepted deliberately: a false
+     * negative (telephony stack wording without "radio") lands on terminal
+     * `RADIO_EXCEPTION` (safe: never auto-resends a possibly-sent SMS),
+     * while a false positive requeues via the server's retryable path
+     * (bounded by attempts/TTL). Only the else-branch above uses this —
+     * SecurityException/IllegalArgumentException keep their exact mappings.
+     */
+    private fun indicatesRadioUnavailable(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }
+            .any { it.message?.contains("radio", ignoreCase = true) == true }
 }

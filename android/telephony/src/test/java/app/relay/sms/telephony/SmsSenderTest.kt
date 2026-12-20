@@ -410,6 +410,129 @@ class SmsSenderTest {
     }
 
     @Test
+    fun duplicateClaimAfterSimRemoval_duplicateSkipNotNoSim() = runTest {
+        // Marker FIRST: an already-claimed message stays duplicate_skip even
+        // when resolution would now fail (SIM removed since the first claim).
+        val msg = msg(id = "msg_dup_nosim")
+        assertTrue(markers.markRadioAttempted(msg.id, msg.subscriptionRef))
+        val radio = FakeRadioGateway()
+        val noSims = resolver(subs = emptyList())
+
+        val outcome = sender(radio, resolver = noSims).send(msg)
+
+        assertEquals(SendOutcome.DuplicateSkip, outcome)
+        assertTrue(radio.calls.isEmpty())
+        val rows = uplinkRows()
+        assertEquals(1, rows.size)
+        assertEquals(UplinkKind.DUPLICATE_SKIP.wire, rows.single().kind)
+        assertEquals(
+            UplinkKind.DUPLICATE_SKIP.wire,
+            decodePayload(rows.single().payloadJson).event,
+        )
+    }
+
+    @Test
+    fun expired_usesRealDividedPartCountInPayload() = runTest {
+        val msg = msg(id = "msg_expired_parts", expiresAt = 5_000L)
+        val radio = FakeRadioGateway(parts = listOf("a", "b", "c"))
+        val hooks = SendHooks(
+            isCredentialValid = { true },
+            isExpired = { m -> m.expiresAt <= now },
+        )
+
+        val outcome = sender(radio, hooks = hooks).send(msg)
+
+        assertEquals(SendOutcome.ExpiredAborted, outcome)
+        assertTrue(radio.calls.isEmpty())
+        val payload = decodePayload(uplinkRows().single().payloadJson)
+        assertEquals(3, payload.partCount)
+        assertEquals(3, payload.parts.size)
+        assertTrue(payload.parts.all { it.result == WireErrorCodes.ABORTED_LOCAL })
+        assertEquals(listOf(0, 1, 2), payload.parts.map { it.index })
+    }
+
+    @Test
+    fun noSim_usesRealDividedPartCountInPayload() = runTest {
+        val msg = msg(id = "msg_nosim_parts", ref = SubscriptionRef.Slot(3))
+        val radio = FakeRadioGateway(parts = listOf("a", "b"))
+
+        val outcome = sender(radio).send(msg)
+
+        assertEquals(SendOutcome.NoSim, outcome)
+        assertTrue(radio.calls.isEmpty())
+        val payload = decodePayload(uplinkRows().single().payloadJson)
+        assertEquals(2, payload.partCount)
+        assertEquals(2, payload.parts.size)
+        assertTrue(payload.parts.all { it.result == WireErrorCodes.NO_SIM })
+    }
+
+    @Test
+    fun sentResultPartBothRadioOff_markerResetOnlyAfterSecondPart() = runTest {
+        val msg = msg(id = "msg_twopart_radiooff")
+        val radio = FakeRadioGateway(parts = listOf("a", "b"))
+        val sender = sender(radio)
+        assertEquals(SendOutcome.RadioAttempted(partCount = 2), sender.send(msg))
+
+        val first = sender.onSentResultPart(
+            messageId = msg.id, part = 0, partCount = 2,
+            resultCode = SmsManager.RESULT_ERROR_RADIO_OFF,
+        ) as SendOutcome.Failed
+        assertEquals(WireErrorCodes.RADIO_OFF, first.mapped.code)
+        assertNotNull(
+            "first retryable part must NOT reset the marker (part 1 pending)",
+            markers.get(msg.id),
+        )
+
+        val second = sender.onSentResultPart(
+            messageId = msg.id, part = 1, partCount = 2,
+            resultCode = SmsManager.RESULT_ERROR_RADIO_OFF,
+        ) as SendOutcome.Failed
+        assertEquals(WireErrorCodes.RADIO_OFF, second.mapped.code)
+        assertNull(
+            "all parts retryable -> marker reset for re-claim",
+            markers.get(msg.id),
+        )
+        assertEquals(2, uplinkRows().size)
+    }
+
+    @Test
+    fun sentResultPartMixedOkAndRetryable_noMarkerReset() = runTest {
+        val msg = msg(id = "msg_twopart_mixed")
+        val radio = FakeRadioGateway(parts = listOf("a", "b"))
+        val sender = sender(radio)
+        assertEquals(SendOutcome.RadioAttempted(partCount = 2), sender.send(msg))
+
+        sender.onSentResultPart(
+            messageId = msg.id, part = 0, partCount = 2,
+            resultCode = Activity.RESULT_OK,
+        )
+        val failed = sender.onSentResultPart(
+            messageId = msg.id, part = 1, partCount = 2,
+            resultCode = SmsManager.RESULT_ERROR_RADIO_OFF,
+        ) as SendOutcome.Failed
+        assertEquals(WireErrorCodes.RADIO_OFF, failed.mapped.code)
+
+        val marker = markers.get(msg.id)
+        assertNotNull("mixed ok+retryable must NOT reset the marker", marker)
+        assertEquals("failed", marker?.state)
+    }
+
+    @Test
+    fun sentResultTerminal_setsMarkerFailedState() = runTest {
+        val msg = msg(id = "msg_terminal_state")
+        val sender = sender(FakeRadioGateway())
+        assertEquals(SendOutcome.RadioAttempted(partCount = 1), sender.send(msg))
+
+        sender.onSentResult(
+            msg = msg,
+            resultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+            partCount = 1,
+        )
+
+        assertEquals("failed", markers.get(msg.id)?.state)
+    }
+
+    @Test
     fun divideExceptionAfterMarker_mapsSyncAndKeepsMarker() = runTest {
         val msg = msg()
         val radio = FakeRadioGateway(divideError = SecurityException("denied"))

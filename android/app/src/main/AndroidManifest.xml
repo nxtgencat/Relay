@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- M3 Task 1: only these two permissions for now.
-         SEND_SMS / RECEIVE_SMS / READ_PHONE_STATE arrive in Tasks 3-4. -->
+    <!-- App-declared permissions. The SMS/telephony group (SEND_SMS,
+         RECEIVE_SMS, READ_PHONE_STATE, RECEIVE_BOOT_COMPLETED) is declared
+         in :telephony's manifest and merged in at build time. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 

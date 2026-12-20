@@ -65,21 +65,31 @@ sealed interface SendOutcome {
  * 3. pause gate (`LIMIT_EXCEEDED`, 60 s) -> [SendOutcome.PausedRetryable]
  *    with no marker/radio/uplink (checked here so a paused sender stays
  *    completely inert; M4's scheduler delays retries);
- * 4. resolve the subscription ref: unresolvable (explicit slot/sub miss, or
- *    a `Default` ref with no valid default subscription — same treatment,
- *    there is no other SIM to fall back to) -> marker (`attempted`) THEN
- *    uplink failed `NO_SIM`, no radio;
- * 5. marker transaction commits BEFORE any radio call; an existing marker
- *    -> uplink `duplicate_skip`, radio untouched;
+ * 4. marker transaction FIRST (before resolution): an existing marker ->
+ *    uplink `duplicate_skip`, radio untouched — even if the SIM has since
+ *    vanished, a duplicate claim is never reclassified as `NO_SIM`;
+ * 5. only a newly-marked message resolves its subscription ref:
+ *    unresolvable (explicit slot/sub miss, or a `Default` ref with no valid
+ *    default subscription — same treatment, there is no other SIM to fall
+ *    back to) -> uplink failed `NO_SIM`, no radio;
  * 6. `divideMessage` + per-part explicit PendingIntents (unique
  *    `relay://sent/<msgId>/<part>/<partCount>` data URIs, FLAG_IMMUTABLE) -> radio;
  * 7. synchronous exceptions are mapped by [ErrorMap]: retryable resets the
  *    marker (row deleted so a re-claim can retry) and reports failed,
- *    terminal keeps the marker and reports failed.
+ *    terminal marks the marker `failed` and reports failed.
  *
- * Pre-radio failures (steps 2/4) report a single-part payload: the message
- * was never divided, and the server treats the report as terminal/no-op for
- * its dimension accounting.
+ * Per-part async callbacks ([onSentResultPart]/[onDeliveryResultPart])
+ * reset the marker ONLY when every part of that dimension has reported
+ * retryable (prior uplink rows for the message are aggregated with the
+ * current part, first result per index wins — the server's rule). A
+ * complete ok/retryable mix or any terminal part is terminal handling
+ * (marker `failed`); an incomplete retryable-only prefix leaves the
+ * marker untouched awaiting the remaining parts.
+ *
+ * Pre-radio failures (steps 2/4/5) report the REAL divided part count:
+ * `divide` is pure (no radio), so it runs before those reports and their
+ * payloads carry `parts.size` parts (falling back to 1 if divide itself
+ * throws). The radio `send` still happens only after the marker commits.
  *
  * Sent-result callbacks arrive asynchronously (Task 4 receivers); after
  * extracting the result code they call [onSentResult], which applies the
@@ -107,31 +117,40 @@ class SmsSender(
         if (!hooks.isCredentialValid()) return SendOutcome.DroppedCredential
 
         // 2. Local expiry: report ABORTED_LOCAL; server requeues or expires.
+        //    Divide is pure, so the payload carries the real part count.
         if (hooks.isExpired(msg)) {
-            enqueueFailed(msg, WireErrorCodes.ABORTED_LOCAL, partCount = 1)
+            enqueueFailed(msg, WireErrorCodes.ABORTED_LOCAL, partCount = dividePartCount(msg))
             return SendOutcome.ExpiredAborted
         }
 
         // 3. LIMIT_EXCEEDED pause: inert by design (see class doc).
         if (pauseGate.isPaused()) return SendOutcome.PausedRetryable
 
-        // 4. Resolve ref. Explicit misses never fall back to the default SIM;
-        //    a Default miss gets the identical NO_SIM terminal treatment.
+        // 4. Marker BEFORE resolution and BEFORE radio. An existing marker
+        //    => duplicate_skip, never re-send and never NO_SIM — even if
+        //    the SIM vanished after the first claim.
+        if (!markerRepository.markRadioAttempted(msg.id, msg.subscriptionRef)) {
+            enqueueReport(
+                msg,
+                UplinkKind.DUPLICATE_SKIP,
+                parts = emptyList(),
+                partCount = dividePartCount(msg),
+            )
+            return SendOutcome.DuplicateSkip
+        }
+
+        // 5. Newly marked: resolve ref. Explicit misses never fall back to
+        //    the default SIM; a Default miss gets the identical NO_SIM
+        //    terminal treatment.
         val subId = try {
             subscriptionResolver.resolve(msg.subscriptionRef)
         } catch (e: Exception) {
             null
         }
         if (subId == null) {
-            markerRepository.markRadioAttempted(msg.id, msg.subscriptionRef)
-            enqueueFailed(msg, WireErrorCodes.NO_SIM, partCount = 1)
+            markerRepository.setMarkerState(msg.id, MarkerState.FAILED)
+            enqueueFailed(msg, WireErrorCodes.NO_SIM, partCount = dividePartCount(msg))
             return SendOutcome.NoSim
-        }
-
-        // 5. Marker BEFORE radio. Existing marker => duplicate, never re-send.
-        if (!markerRepository.markRadioAttempted(msg.id, msg.subscriptionRef)) {
-            enqueueReport(msg, UplinkKind.DUPLICATE_SKIP, parts = emptyList(), partCount = 1)
-            return SendOutcome.DuplicateSkip
         }
 
         // 6. Divide + radio handoff with per-part PendingIntents.
@@ -165,7 +184,7 @@ class SmsSender(
      * result code from the PendingIntent broadcast. `Activity.RESULT_OK`
      * records a `sent` uplink (parts `"ok"`) and marks the marker `sent`;
      * any other code goes through [ErrorMap.mapSentResult] — retryable codes
-     * reset the marker, terminal codes keep it, `LIMIT_EXCEEDED` also trips
+     * reset the marker, terminal codes set it `failed`, `LIMIT_EXCEEDED` trips
      * the pause gate. Callers must not pass delivery-dimension results here
      * (delivery `RESULT_CANCELED` means "ignore", handled by the receiver).
      */
@@ -191,9 +210,11 @@ class SmsSender(
      * alongside [onSentResult] (kept for the aggregated T3 tests): it
      * reports exactly one part — `Activity.RESULT_OK` records a `sent`
      * uplink part `"ok"` and marks the marker `sent`; any other code goes
-     * through [ErrorMap.mapSentResult] with the same retryable-reset /
-     * terminal-keeps-marker / `LIMIT_EXCEEDED` pause handling. The server
-     * aggregates parts by index (wire Round-2), so per-part rows compose.
+     * through [ErrorMap.mapSentResult] with aggregated marker handling
+     * (reset only once EVERY part reported retryable; terminal/mixed ->
+     * marker `failed`; incomplete retryable prefix leaves the marker) and
+     * `LIMIT_EXCEEDED` pause handling. The server aggregates parts by
+     * index (wire Round-2), so per-part rows compose.
      */
     suspend fun onSentResultPart(
         messageId: String,
@@ -212,11 +233,12 @@ class SmsSender(
             )
             return SendOutcome.SentRecorded(partCount = count)
         }
-        return failAfterRadioById(
-            messageId,
-            ErrorMap.mapSentResult(resultCode),
-            partIndices = listOf(part),
+        return failAfterRadioPerPartById(
+            messageId = messageId,
+            mapped = ErrorMap.mapSentResult(resultCode),
+            partIndex = part,
             partCount = count,
+            dimensionEvents = SENT_DIMENSION_EVENTS,
         )
     }
 
@@ -249,11 +271,12 @@ class SmsSender(
         }
         val mapped = errorCode?.let { ErrorMap.mapSentResult(it) }
             ?: MappedError(WireErrorCodes.RADIO_UNKNOWN, retryable = false)
-        return failAfterRadioById(
-            messageId,
-            mapped,
-            partIndices = listOf(part),
+        return failAfterRadioPerPartById(
+            messageId = messageId,
+            mapped = mapped,
+            partIndex = part,
             partCount = count,
+            dimensionEvents = DELIVERED_DIMENSION_EVENTS,
         )
     }
 
@@ -272,7 +295,7 @@ class SmsSender(
         )
     }
 
-    /** Id-based failure tail shared by the aggregated and per-part callback paths. */
+    /** Id-based failure tail for the aggregated (all-parts-at-once) paths. */
     private suspend fun failAfterRadioById(
         messageId: String,
         mapped: MappedError,
@@ -280,10 +303,84 @@ class SmsSender(
         partCount: Int,
     ): SendOutcome.Failed {
         if (mapped.pauseRequired) pauseGate.trip()
-        if (mapped.retryable) markerRepository.resetMarker(messageId)
+        if (mapped.retryable) {
+            markerRepository.resetMarker(messageId)
+        } else {
+            markerRepository.setMarkerState(messageId, MarkerState.FAILED)
+        }
         val failedParts = partIndices.map { index -> ReportPart(index = index, result = mapped.code) }
         enqueueReportById(messageId, UplinkKind.FAILED, parts = failedParts, partCount = partCount)
         return SendOutcome.Failed(mapped)
+    }
+
+    /**
+     * Per-part async failure tail (sent/delivery callbacks). The marker is
+     * reset ONLY when every part of this dimension has reported retryable
+     * (wire Round-2/Round-3): prior uplink rows for the message in this
+     * dimension are aggregated with the current part BEFORE the current row
+     * is enqueued, first result per part index wins (the server's
+     * duplicate rule). Any terminal part, or a complete mix containing
+     * `ok`/retryable parts, is terminal handling (marker `failed`); an
+     * incomplete prefix of only ok/retryable parts leaves the marker as-is.
+     */
+    private suspend fun failAfterRadioPerPartById(
+        messageId: String,
+        mapped: MappedError,
+        partIndex: Int,
+        partCount: Int,
+        dimensionEvents: Set<String>,
+    ): SendOutcome.Failed {
+        val count = partCount.coerceAtLeast(partIndex + 1)
+        if (mapped.pauseRequired) pauseGate.trip()
+
+        val aggregated = priorPartResults(messageId, dimensionEvents).toMutableMap()
+        aggregated.putIfAbsent(partIndex, mapped.code)
+        val reported = (0 until count).mapNotNull { aggregated[it] }
+        val complete = reported.size == count
+        val allRetryable = complete && reported.all { it in WireErrorCodes.RETRYABLE }
+        val anyTerminal = reported.any { it != OK_RESULT && it !in WireErrorCodes.RETRYABLE }
+        when {
+            allRetryable -> markerRepository.resetMarker(messageId)
+            anyTerminal || complete -> markerRepository.setMarkerState(messageId, MarkerState.FAILED)
+            else -> Unit // incomplete ok/retryable prefix: await remaining parts
+        }
+
+        enqueueReportById(
+            messageId,
+            UplinkKind.FAILED,
+            parts = listOf(ReportPart(index = partIndex, result = mapped.code)),
+            partCount = count,
+        )
+        return SendOutcome.Failed(mapped)
+    }
+
+    /** Prior per-part results for [messageId] within one report dimension. */
+    private suspend fun priorPartResults(
+        messageId: String,
+        dimensionEvents: Set<String>,
+    ): Map<Int, String> {
+        val results = LinkedHashMap<Int, String>()
+        for (row in uplinkQueueRepository.forMessage(messageId)) {
+            val payload = runCatching {
+                json.decodeFromString<ReportPayload>(row.payloadJson)
+            }.getOrNull() ?: continue
+            if (payload.event !in dimensionEvents) continue
+            for (part in payload.parts) {
+                results.putIfAbsent(part.index, part.result)
+            }
+        }
+        return results
+    }
+
+    /**
+     * Pure pre-radio divide used only to size pre-radio report payloads
+     * truthfully. Never touches the radio `send`; a divide failure falls
+     * back to a single-part payload rather than masking the real report.
+     */
+    private fun dividePartCount(msg: ClaimedMessage): Int = try {
+        radioGateway.divide(msg.body).size.coerceAtLeast(1)
+    } catch (e: Exception) {
+        1
     }
 
     private suspend fun enqueueFailed(msg: ClaimedMessage, code: String, partCount: Int) {
@@ -351,5 +448,15 @@ class SmsSender(
     private companion object {
         const val ACTION_SENT_RESULT: String = "app.relay.sms.telephony.SENT_RESULT"
         const val ACTION_DELIVERY_RESULT: String = "app.relay.sms.telephony.DELIVERY_RESULT"
+        const val OK_RESULT: String = "ok"
+
+        // Report events that compose one aggregation dimension. FAILED rows
+        // are shared (a failure report carries no dimension tag of its own);
+        // in practice only one dimension fails at a time — delivery reports
+        // follow a completed sent dimension.
+        val SENT_DIMENSION_EVENTS: Set<String> =
+            setOf(UplinkKind.SENT.wire, UplinkKind.FAILED.wire)
+        val DELIVERED_DIMENSION_EVENTS: Set<String> =
+            setOf(UplinkKind.DELIVERED.wire, UplinkKind.FAILED.wire)
     }
 }

@@ -86,6 +86,11 @@ interface UplinkDao {
     )
     suspend fun listDue(now: Long, limit: Int): List<UplinkQueueEntity>
 
+    /** All rows in insert order; the repository filters by message id (the
+     *  id lives only inside the JSON payload, there is no message_id column). */
+    @Query("SELECT * FROM uplink_queue ORDER BY id ASC")
+    suspend fun listAll(): List<UplinkQueueEntity>
+
     @Query("DELETE FROM uplink_queue WHERE id IN (:ids)")
     suspend fun delete(ids: Collection<Long>): Int
 

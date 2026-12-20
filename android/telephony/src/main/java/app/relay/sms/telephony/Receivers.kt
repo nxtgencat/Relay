@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -46,6 +47,23 @@ object CallbackUri {
 private const val RX_TAG = "RelayRx"
 
 /**
+ * The ONE app-wide receiver scope (lazy, process-lifetime): broadcasts are
+ * short-lived receiver instances, so a per-broadcast scope would leak a new
+ * SupervisorJob per SMS/callback. All receivers launch persist work here.
+ */
+private val sharedReceiverScope: CoroutineScope by lazy {
+    CoroutineScope(
+        SupervisorJob() + Dispatchers.IO +
+            CoroutineExceptionHandler { _, _ ->
+                Log.e(RX_TAG, "receiver coroutine failed code=RECEIVER_SCOPE_FAILED")
+            },
+    )
+}
+
+/** Default receiver scope: the shared app-wide instance above. */
+internal fun defaultReceiverScope(): CoroutineScope = sharedReceiverScope
+
+/**
  * Inbound SMS receiver (manifest: exported=true guarded by the
  * `BROADCAST_SMS` permission, action `SMS_RECEIVED`).
  *
@@ -66,7 +84,7 @@ class SmsReceivedReceiver : BroadcastReceiver() {
         val timestampMillis: Long,
     )
 
-    internal var scopeFactory: () -> CoroutineScope = { defaultScope() }
+    internal var scopeFactory: () -> CoroutineScope = { defaultReceiverScope() }
 
     internal var servicesProvider: () -> ReceiverServices? = { ReceiverServicesHolder.services }
 
@@ -130,13 +148,6 @@ class SmsReceivedReceiver : BroadcastReceiver() {
     companion object {
         const val INBOUND_BUDGET_MS: Long = 8_000L
 
-        private fun defaultScope(): CoroutineScope = CoroutineScope(
-            SupervisorJob() + Dispatchers.IO +
-                CoroutineExceptionHandler { _, _ ->
-                    Log.e(RX_TAG, "inbound coroutine failed code=INBOUND_SCOPE_FAILED")
-                },
-        )
-
         private fun defaultExtract(intent: Intent): ExtractedInbound? = try {
             val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
             if (messages.isNullOrEmpty()) {
@@ -176,12 +187,25 @@ class SmsReceivedReceiver : BroadcastReceiver() {
  */
 class SentResultReceiver : BroadcastReceiver() {
 
-    internal var scopeFactory: () -> CoroutineScope = { defaultScope() }
+    internal var scopeFactory: () -> CoroutineScope = { defaultReceiverScope() }
 
     internal var servicesProvider: () -> ReceiverServices? = { ReceiverServicesHolder.services }
 
     /** Test seam: production reads the broadcast [resultCode]; Robolectric cannot set it externally. */
     internal var resultCodeProvider: () -> Int = { resultCode }
+
+    /** Persist budget (wire freeze: 8s, as inbound); overridable only by tests. */
+    internal var callbackBudgetMs: Long = CALLBACK_BUDGET_MS
+
+    /** Test seam for the persist step (timeout tests make it hang). */
+    internal var sentHandler: suspend (String, Int, Int, Int) -> Unit = { messageId, part, partCount, resultCode ->
+        val sender = servicesProvider()?.smsSender
+        if (sender == null) {
+            Log.e(RX_TAG, "sent callback services unavailable code=SENT_NO_SENDER")
+        } else {
+            sender.onSentResultPart(messageId, part, partCount, resultCode)
+        }
+    }
 
     override fun onReceive(context: Context?, intent: Intent?) {
         val pending = try {
@@ -192,12 +216,16 @@ class SentResultReceiver : BroadcastReceiver() {
         }
         scopeFactory().launch {
             try {
-                val ref = CallbackUri.parse(intent?.data, HOST)
-                if (ref == null) {
-                    Log.w(RX_TAG, "sent callback unparseable dropped code=SENT_CALLBACK_UNPARSEABLE")
-                } else {
-                    handleSent(ref.messageId, ref.part, ref.partCount, resultCodeProvider())
+                withTimeout(callbackBudgetMs) {
+                    val ref = CallbackUri.parse(intent?.data, HOST)
+                    if (ref == null) {
+                        Log.w(RX_TAG, "sent callback unparseable dropped code=SENT_CALLBACK_UNPARSEABLE")
+                    } else {
+                        handleSent(ref.messageId, ref.part, ref.partCount, resultCodeProvider())
+                    }
                 }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(RX_TAG, "sent callback persist timed out code=SENT_TIMEOUT")
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -209,23 +237,12 @@ class SentResultReceiver : BroadcastReceiver() {
     }
 
     internal suspend fun handleSent(messageId: String, part: Int, partCount: Int, resultCode: Int) {
-        val sender = servicesProvider()?.smsSender
-        if (sender == null) {
-            Log.e(RX_TAG, "sent callback services unavailable code=SENT_NO_SENDER")
-            return
-        }
-        sender.onSentResultPart(messageId, part, partCount, resultCode)
+        sentHandler(messageId, part, partCount, resultCode)
     }
 
     companion object {
         const val HOST: String = "sent"
-
-        private fun defaultScope(): CoroutineScope = CoroutineScope(
-            SupervisorJob() + Dispatchers.IO +
-                CoroutineExceptionHandler { _, _ ->
-                    Log.e(RX_TAG, "sent coroutine failed code=SENT_SCOPE_FAILED")
-                },
-        )
+        const val CALLBACK_BUDGET_MS: Long = 8_000L
     }
 }
 
@@ -240,12 +257,27 @@ class SentResultReceiver : BroadcastReceiver() {
  */
 class DeliveryResultReceiver : BroadcastReceiver() {
 
-    internal var scopeFactory: () -> CoroutineScope = { defaultScope() }
+    internal var scopeFactory: () -> CoroutineScope = { defaultReceiverScope() }
 
     internal var servicesProvider: () -> ReceiverServices? = { ReceiverServicesHolder.services }
 
     /** Test seam: production reads the broadcast [resultCode]; Robolectric cannot set it externally. */
     internal var resultCodeProvider: () -> Int = { resultCode }
+
+    /** Persist budget (wire freeze: 8s, as inbound); overridable only by tests. */
+    internal var callbackBudgetMs: Long = CALLBACK_BUDGET_MS
+
+    /** Test seam for the persist step (timeout tests make it hang). */
+    internal var deliveryHandler:
+        suspend (String, Int, Int, Int, Int?) -> Unit =
+        { messageId, part, partCount, resultCode, errorCode ->
+            val sender = servicesProvider()?.smsSender
+            if (sender == null) {
+                Log.e(RX_TAG, "delivery callback services unavailable code=DELIVERY_NO_SENDER")
+            } else {
+                sender.onDeliveryResultPart(messageId, part, partCount, resultCode, errorCode)
+            }
+        }
 
     override fun onReceive(context: Context?, intent: Intent?) {
         val pending = try {
@@ -256,23 +288,27 @@ class DeliveryResultReceiver : BroadcastReceiver() {
         }
         scopeFactory().launch {
             try {
-                val ref = CallbackUri.parse(intent?.data, HOST)
-                if (ref == null) {
-                    Log.w(RX_TAG, "delivery callback unparseable dropped code=DELIVERY_CALLBACK_UNPARSEABLE")
-                } else {
-                    // RESULT_CANCELED gating lives in handleDelivery.
-                    val code = resultCodeProvider()
-                    val errorCode: Int? = try {
-                        if (intent != null && intent.hasExtra(EXTRA_ERROR_CODE)) {
-                            intent.getIntExtra(EXTRA_ERROR_CODE, 0)
-                        } else {
+                withTimeout(callbackBudgetMs) {
+                    val ref = CallbackUri.parse(intent?.data, HOST)
+                    if (ref == null) {
+                        Log.w(RX_TAG, "delivery callback unparseable dropped code=DELIVERY_CALLBACK_UNPARSEABLE")
+                    } else {
+                        // RESULT_CANCELED gating lives in handleDelivery.
+                        val code = resultCodeProvider()
+                        val errorCode: Int? = try {
+                            if (intent != null && intent.hasExtra(EXTRA_ERROR_CODE)) {
+                                intent.getIntExtra(EXTRA_ERROR_CODE, 0)
+                            } else {
+                                null
+                            }
+                        } catch (t: Throwable) {
                             null
                         }
-                    } catch (t: Throwable) {
-                        null
+                        handleDelivery(ref.messageId, ref.part, ref.partCount, code, errorCode)
                     }
-                    handleDelivery(ref.messageId, ref.part, ref.partCount, code, errorCode)
                 }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(RX_TAG, "delivery callback persist timed out code=DELIVERY_TIMEOUT")
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -295,31 +331,20 @@ class DeliveryResultReceiver : BroadcastReceiver() {
             Log.i(RX_TAG, "delivery canceled ignored code=DELIVERY_CANCELED_IGNORED")
             return
         }
-        val sender = servicesProvider()?.smsSender
-        if (sender == null) {
-            Log.e(RX_TAG, "delivery callback services unavailable code=DELIVERY_NO_SENDER")
-            return
-        }
-        sender.onDeliveryResultPart(messageId, part, partCount, resultCode, errorCode)
+        deliveryHandler(messageId, part, partCount, resultCode, errorCode)
     }
 
     companion object {
         const val HOST: String = "delivery"
         const val EXTRA_ERROR_CODE: String = "errorCode"
-
-        private fun defaultScope(): CoroutineScope = CoroutineScope(
-            SupervisorJob() + Dispatchers.IO +
-                CoroutineExceptionHandler { _, _ ->
-                    Log.e(RX_TAG, "delivery coroutine failed code=DELIVERY_SCOPE_FAILED")
-                },
-        )
+        const val CALLBACK_BUDGET_MS: Long = 8_000L
     }
 }
 
 /**
  * Minimal boot receiver (M4 owns the real foreground-service restart):
- * registered for `BOOT_COMPLETED` + `MY_PACKAGE_REPLACED`, exported=true;
- * it only logs that a boot/update broadcast arrived.
+ * registered for `BOOT_COMPLETED` only (wire freeze), exported=true;
+ * it only logs that a boot broadcast arrived.
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {

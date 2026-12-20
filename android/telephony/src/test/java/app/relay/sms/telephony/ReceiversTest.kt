@@ -22,6 +22,7 @@ import app.relay.sms.data.db.UplinkQueueRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -444,6 +445,46 @@ class ReceiversTest {
             WireErrorCodes.GENERIC_FAILURE,
             decodeReport(row.payloadJson).parts.single().result,
         )
+    }
+
+    @Test
+    fun sentOnReceive_hangingPersist_timesOutWithCodeOnlyLog() {
+        runBlocking { markers.markRadioAttempted("msg_stimeout", SubscriptionRef.Slot(0)) }
+        val receiver = SentResultReceiver()
+        receiver.scopeFactory = {
+            CoroutineScope(Dispatchers.Default + SupervisorJob())
+        }
+        receiver.callbackBudgetMs = 50L
+        receiver.sentHandler = { _, _, _, _ -> delay(5_000L) }
+        receiver.resultCodeProvider = { Activity.RESULT_OK }
+        val intent = Intent().apply { data = Uri.parse("relay://sent/msg_stimeout/0/1") }
+
+        receiver.onReceive(context, intent) // must not throw; timeout is logged by code
+
+        awaitCondition("SENT_TIMEOUT log") {
+            ShadowLog.getLogs().any { it.msg.contains("SENT_TIMEOUT") }
+        }
+        assertEquals(0, runBlocking { uplinkRows().size })
+    }
+
+    @Test
+    fun deliveryOnReceive_hangingPersist_timesOutWithCodeOnlyLog() {
+        runBlocking { markers.markRadioAttempted("msg_dtimeout", SubscriptionRef.Slot(0)) }
+        val receiver = DeliveryResultReceiver()
+        receiver.scopeFactory = {
+            CoroutineScope(Dispatchers.Default + SupervisorJob())
+        }
+        receiver.callbackBudgetMs = 50L
+        receiver.deliveryHandler = { _, _, _, _, _ -> delay(5_000L) }
+        receiver.resultCodeProvider = { Activity.RESULT_OK }
+        val intent = Intent().apply { data = Uri.parse("relay://delivery/msg_dtimeout/0/1") }
+
+        receiver.onReceive(context, intent) // must not throw; timeout is logged by code
+
+        awaitCondition("DELIVERY_TIMEOUT log") {
+            ShadowLog.getLogs().any { it.msg.contains("DELIVERY_TIMEOUT") }
+        }
+        assertEquals(0, runBlocking { uplinkRows().size })
     }
 
     // ---------- BootReceiver ----------

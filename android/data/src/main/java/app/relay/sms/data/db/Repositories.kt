@@ -2,8 +2,10 @@ package app.relay.sms.data.db
 
 import androidx.room3.withWriteTransaction
 import app.relay.sms.core.MarkerState
+import app.relay.sms.core.ReportPayload
 import app.relay.sms.core.SubscriptionRef
 import app.relay.sms.core.UplinkKind
+import kotlinx.serialization.json.Json
 
 /**
  * Marker writes (R-DATA-001: the marker transaction commits BEFORE any
@@ -63,7 +65,7 @@ class MarkerRepository(
 /** Claimed messages awaiting radio (claim → outbox insert → dispatch → delete). */
 class OutboxRepository(
     private val database: RelayDatabase,
-    @Suppress("unused") private val clock: () -> Long = { System.currentTimeMillis() },
+    private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     suspend fun put(messageId: String, payloadJson: String, claimedAt: Long): Long =
         database.outboxDao().put(
@@ -125,6 +127,22 @@ class UplinkQueueRepository(
     suspend fun due(now: Long = clock(), limit: Int = DEFAULT_LIMIT): List<UplinkQueueEntity> =
         database.uplinkDao().listDue(now, limit)
 
+    /**
+     * All queued reports for one message, in insert order. There is no
+     * `message_id` column (frozen schema), so rows are decoded and filtered
+     * by the payload's `message_id`; undecodable rows never match. Used by
+     * the sender's per-part aggregation (retryable marker reset only when
+     * every part of the dimension reported retryable).
+     */
+    suspend fun forMessage(messageId: String): List<UplinkQueueEntity> =
+        database.uplinkDao().listAll().filter { row ->
+            runCatching { reportJson.decodeFromString<ReportPayload>(row.payloadJson) }
+                .getOrNull()?.messageId == messageId
+        }
+
+    /** All queued reports in insert order, regardless of `next_at`. */
+    suspend fun listAll(): List<UplinkQueueEntity> = database.uplinkDao().listAll()
+
     /** Ack-purge: deletes exactly [ids] (no-op for an empty list). */
     suspend fun ack(ids: Collection<Long>) {
         if (ids.isEmpty()) return
@@ -139,5 +157,6 @@ class UplinkQueueRepository(
 
     private companion object {
         const val DEFAULT_LIMIT: Int = 100
+        val reportJson = Json { ignoreUnknownKeys = true }
     }
 }

@@ -113,6 +113,24 @@ class RepositoriesTest {
     }
 
     @Test
+    fun uplink_forMessageReturnsOnlyRowsForThatMessageInInsertOrder() = runTest {
+        val repo = UplinkQueueRepository(db) { 6_500L }
+        fun payload(id: String, part: Int) =
+            """{"message_id":"$id","event":"failed","part_count":2,"parts":[{"index":$part,"result":"RADIO_OFF"}],"at":1}"""
+
+        repo.enqueue(UplinkKind.FAILED, payload("msg_a", 0), nextAt = 9_999L)
+        repo.enqueue(UplinkKind.FAILED, payload("msg_b", 0), nextAt = 1L)
+        repo.enqueue(UplinkKind.FAILED, payload("msg_a", 1), nextAt = 1L)
+        repo.enqueue(UplinkKind.SENT, "not-json", nextAt = 1L)
+
+        val rows = repo.forMessage("msg_a")
+        assertEquals(2, rows.size)
+        assertTrue(rows[0].payloadJson.contains("\"index\":0"))
+        assertTrue(rows[1].payloadJson.contains("\"index\":1"))
+        assertTrue(repo.forMessage("msg_missing").isEmpty())
+    }
+
+    @Test
     fun uplink_bumpIncrementsAttemptsAndReschedules() = runTest {
         val repo = UplinkQueueRepository(db) { 8_000L }
         val id = repo.enqueue(UplinkKind.FAILED, "x", nextAt = 1L)

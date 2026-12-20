@@ -98,4 +98,32 @@ class ErrorMapTest {
             assertFalse(mapped.retryable)
         }
     }
+
+    @Test
+    fun syncRadioUnavailableMessageIsRadioOffRetryable() {
+        for (message in listOf("radio not available", "RadioNotAvailable", "RADIO is off")) {
+            val mapped = ErrorMap.mapSyncException(RuntimeException(message))
+            assertEquals("message=$message", WireErrorCodes.RADIO_OFF, mapped.code)
+            assertTrue("message=$message", mapped.retryable)
+        }
+    }
+
+    @Test
+    fun syncRadioUnavailableInCauseChainIsRadioOffRetryable() {
+        val nested = RuntimeException(
+            "send failed",
+            IllegalStateException("wrapper", RuntimeException("RadioNotAvailableException")),
+        )
+        val mapped = ErrorMap.mapSyncException(nested)
+        assertEquals(WireErrorCodes.RADIO_OFF, mapped.code)
+        assertTrue(mapped.retryable)
+    }
+
+    @Test
+    fun syncCauseChainWithoutRadioStaysRadioExceptionTerminal() {
+        val nested = RuntimeException("timeout", IllegalStateException("still waiting"))
+        val mapped = ErrorMap.mapSyncException(nested)
+        assertEquals(WireErrorCodes.RADIO_EXCEPTION, mapped.code)
+        assertFalse(mapped.retryable)
+    }
 }
