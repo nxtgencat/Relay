@@ -1,4 +1,16 @@
-import { and, asc, desc, eq, gte, lt, lte, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+} from "drizzle-orm";
 
 import type { Db } from "./client.ts";
 import {
@@ -103,6 +115,15 @@ export function getDeviceByCredentialHash(
     .get();
 }
 
+/** All devices (sweeper presence scan), stable account/id order. */
+export function listAllDevices(db: DbOrTx): DeviceRow[] {
+  return db
+    .select()
+    .from(devices)
+    .orderBy(asc(devices.accountId), asc(devices.id))
+    .all();
+}
+
 export function updateDevice(
   db: DbOrTx,
   id: string,
@@ -195,6 +216,94 @@ export function insertMessage(db: DbOrTx, row: MessageInsert): MessageRow {
 
 export function getMessage(db: DbOrTx, id: string): MessageRow | undefined {
   return db.select().from(messages).where(eq(messages.id, id)).get();
+}
+
+export function updateMessage(
+  db: DbOrTx,
+  id: string,
+  patch: Partial<Omit<MessageRow, "id">>,
+): MessageRow | undefined {
+  return db
+    .update(messages)
+    .set(patch)
+    .where(eq(messages.id, id))
+    .returning()
+    .get();
+}
+
+/** Sweeper candidates: messages in any of `states`, FIFO (scheduled_at, id). */
+export function listMessagesByStates(
+  db: DbOrTx,
+  states: readonly MsgState[],
+  limit = 1000,
+): MessageRow[] {
+  if (states.length === 0) {
+    return [];
+  }
+  return db
+    .select()
+    .from(messages)
+    .where(inArray(messages.state, [...states]))
+    .orderBy(asc(messages.scheduledAt), asc(messages.id))
+    .limit(limit)
+    .all();
+}
+
+/**
+ * Claim candidates for a device: pending, due, unexpired, and either
+ * targeted at this device or pool (device_id NULL), FIFO by
+ * (scheduled_at, id). Slot filtering happens in the service.
+ */
+export function listClaimCandidates(
+  db: DbOrTx,
+  opts: {
+    readonly accountId: string;
+    readonly deviceId: string;
+    readonly now: number;
+    readonly limit: number;
+  },
+): MessageRow[] {
+  return db
+    .select()
+    .from(messages)
+    .where(
+      and(
+        eq(messages.accountId, opts.accountId),
+        eq(messages.state, "pending"),
+        lte(messages.scheduledAt, opts.now),
+        gt(messages.expiresAt, opts.now),
+        eq(messages.direction, "out"),
+        or(eq(messages.deviceId, opts.deviceId), isNull(messages.deviceId)),
+      ),
+    )
+    .orderBy(asc(messages.scheduledAt), asc(messages.id))
+    .limit(opts.limit)
+    .all();
+}
+
+/**
+ * Atomic claim: only a still-pending row transitions, so a racing second
+ * claimer gets `undefined`. Returns the claimed row (UPDATE…RETURNING).
+ */
+export function claimMessageRow(
+  db: DbOrTx,
+  id: string,
+  deviceId: string,
+  claimedAt: number,
+  leaseExpiresAt: number,
+): MessageRow | undefined {
+  return db
+    .update(messages)
+    .set({
+      state: "claimed",
+      claimedBy: deviceId,
+      claimedAt,
+      leaseExpiresAt,
+      updatedAt: claimedAt,
+    })
+    .where(and(eq(messages.id, id), eq(messages.state, "pending")))
+    .returning()
+    .get();
 }
 
 export interface ListMessagesFilter {
@@ -434,6 +543,17 @@ export function getIdempotencyKey(
     .get();
 }
 
+export function getIdempotencyByMessageId(
+  db: DbOrTx,
+  messageId: string,
+): IdempotencyKeyRow | undefined {
+  return db
+    .select()
+    .from(idempotencyKeys)
+    .where(eq(idempotencyKeys.messageId, messageId))
+    .get();
+}
+
 export type IdempotencyPatch = Partial<
   Pick<
     IdempotencyKeyRow,
@@ -473,6 +593,19 @@ export function purgeExpiredIdempotencyKeys(db: DbOrTx, now: number): number {
 
 export function insertWebhook(db: DbOrTx, row: WebhookInsert): WebhookRow {
   return db.insert(webhooks).values(row).returning().get();
+}
+
+/** Webhooks registered for an account (enqueue fan-out), stable order. */
+export function listWebhooksByAccount(
+  db: DbOrTx,
+  accountId: string,
+): WebhookRow[] {
+  return db
+    .select()
+    .from(webhooks)
+    .where(eq(webhooks.accountId, accountId))
+    .orderBy(asc(webhooks.createdAt), asc(webhooks.id))
+    .all();
 }
 
 export function getWebhook(db: DbOrTx, id: string): WebhookRow | undefined {

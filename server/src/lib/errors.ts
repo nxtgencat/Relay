@@ -56,6 +56,29 @@ export class AppError extends Error {
     return new AppError(401, "pairing_invalid", "pairing invalid");
   }
 
+  /** State guard conflict, e.g. cancel/resolve on a non-cancellable state. */
+  static conflict(message = "conflict"): AppError {
+    return new AppError(409, "conflict", message);
+  }
+
+  /** Idempotency-Key reused with a different payload fingerprint (422). */
+  static keyReused(): AppError {
+    return new AppError(
+      422,
+      "key_reused",
+      "idempotency key reused with a different payload",
+    );
+  }
+
+  /** An identical Idempotency-Key request is still in flight (409). */
+  static idempotencyInflight(): AppError {
+    return new AppError(
+      409,
+      "idempotency_inflight",
+      "idempotency key request in flight",
+    );
+  }
+
   static internal(message = "internal error"): AppError {
     return new AppError(500, "internal", message);
   }
