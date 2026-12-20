@@ -19,6 +19,20 @@ esac
 echo "==> Java: $($JAVA_HOME/bin/java -version 2>&1 | head -1)"
 echo "==> Gradle: $(./gradlew --version --console=plain 2>/dev/null | grep -E '^Gradle ' | head -1)"
 
+echo "==> Deprecation quarantine gate: the single deprecation suppression allowed in src/ lives only in LegacySmsFactory.kt"
+deprecation_hits="$(grep -rn '@Suppress("DEPRECATION")' --include='*.kt' app/src core/src data/src telephony/src || true)"
+outside_quarantine="$(printf '%s\n' "$deprecation_hits" | grep -v 'LegacySmsFactory\.kt' || true)"
+if [ -n "$outside_quarantine" ]; then
+    echo "DEPRECATION QUARANTINE FAILED (suppression outside LegacySmsFactory.kt):"
+    printf '%s\n' "$outside_quarantine"
+    exit 1
+fi
+if ! printf '%s\n' "$deprecation_hits" | grep -q 'LegacySmsFactory\.kt'; then
+    echo "DEPRECATION QUARANTINE FAILED: expected suppression inside LegacySmsFactory.kt is missing"
+    exit 1
+fi
+echo "    clean (only LegacySmsFactory.kt)"
+
 echo "==> Unit tests + lint + flavor assembles"
 ./gradlew --console=plain testDebugUnitTest lint assembleDirectDebug assembleFdroidDebug
 

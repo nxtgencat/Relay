@@ -1,5 +1,6 @@
 package app.relay.sms.core
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -79,5 +80,31 @@ class CoreModelsTest {
         assertEquals("NO_SIM", WireErrorCodes.NO_SIM)
         assertEquals("ABORTED_LOCAL", WireErrorCodes.ABORTED_LOCAL)
         assertTrue(WireErrorCodes.ALL.containsAll(listOf(WireErrorCodes.RADIO_OFF, WireErrorCodes.NO_SIM)))
+    }
+
+    @Test
+    fun claimedMessageAndReportPayloadJsonRoundTrip() {
+        val json = Json { encodeDefaults = true }
+        val msg = ClaimedMessage(
+            id = "msg_1",
+            to = "+15551234567",
+            body = "hello",
+            subscriptionRef = SubscriptionRef.Slot(2),
+            expiresAt = 123_456L,
+        )
+        val decodedMsg: ClaimedMessage = Json.decodeFromString(json.encodeToString(msg))
+        assertEquals(msg, decodedMsg)
+        assertEquals("default", Json.decodeFromString<ClaimedMessage>(
+            """{"id":"m","to":"+1","body":"b","expires_at":1}""",
+        ).subscriptionRef.wire)
+
+        val payload = ReportPayload(
+            messageId = "msg_1",
+            event = UplinkKind.FAILED.wire,
+            partCount = 2,
+            parts = listOf(ReportPart(0, WireErrorCodes.NO_SIM), ReportPart(1, WireErrorCodes.NO_SIM)),
+            at = 42L,
+        )
+        assertEquals(payload, Json.decodeFromString<ReportPayload>(json.encodeToString(payload)))
     }
 }

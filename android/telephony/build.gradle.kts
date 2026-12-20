@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -32,10 +33,14 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":data"))
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.room3.runtime)
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.room3.runtime)
+    testImplementation(libs.androidx.sqlite.framework)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
 }
