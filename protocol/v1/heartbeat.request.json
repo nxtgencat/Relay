@@ -1,0 +1,12 @@
+{
+  "battery": 87,
+  "sims": [
+    {
+      "slot": 0,
+      "sub_id": 101,
+      "carrier": "Example Mobile",
+      "number_last4": "4567"
+    }
+  ],
+  "app_version": "0.1.0"
+}

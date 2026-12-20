@@ -63,3 +63,8 @@ stop_binary
 boot_binary
 echo "compiled binary boot 2 (existing DB, migrator no-op): /healthz ok"
 stop_binary
+
+# Fake-phone smoke (Task 6): full pairing -> send -> claim -> report ->
+# delivered lifecycle in-process over the real HTTP handlers. Exits 0.
+bun run scripts/smoke-fake-phone.ts
+echo "fake-phone smoke: pairing/send/claim/report/delivered ok"

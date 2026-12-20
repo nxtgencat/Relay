@@ -17,18 +17,21 @@ export class AppError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details: ErrorDetails | undefined;
+  readonly retryAfterS: number | undefined;
 
   constructor(
     status: number,
     code: string,
     message: string,
     details?: ErrorDetails,
+    retryAfterS?: number,
   ) {
     super(message);
     this.name = "AppError";
     this.status = status;
     this.code = code;
     this.details = details;
+    this.retryAfterS = retryAfterS;
   }
 
   static validation(message: string, details?: ErrorDetails): AppError {
@@ -82,6 +85,22 @@ export class AppError extends Error {
   static internal(message = "internal error"): AppError {
     return new AppError(500, "internal", message);
   }
+
+  /** Request body exceeded the 64KB wire cap (catalogs/errors.md). */
+  static payloadTooLarge(): AppError {
+    return new AppError(413, "payload_too_large", "payload too large");
+  }
+
+  /** Rate limited; carries `Retry-After` seconds (catalogs/errors.md). */
+  static rateLimited(retryAfterS: number): AppError {
+    return new AppError(
+      429,
+      "rate_limited",
+      "rate limited",
+      undefined,
+      retryAfterS,
+    );
+  }
 }
 
 export function errorBody(
@@ -98,5 +117,9 @@ export function errorBody(
 export function errorResponse(error: AppError): Response {
   return Response.json(errorBody(error.code, error.message, error.details), {
     status: error.status,
+    headers:
+      error.retryAfterS !== undefined
+        ? { "retry-after": String(Math.max(1, Math.ceil(error.retryAfterS))) }
+        : undefined,
   });
 }

@@ -1,0 +1,23 @@
+{
+  "message": {
+    "id": "0192b8f0-0000-7000-8000-000000000001",
+    "account_id": "acc_primary",
+    "device_id": null,
+    "direction": "out",
+    "to": "+14155552671",
+    "from": null,
+    "state": "pending",
+    "subscription_ref": "default",
+    "client_ref": "smoke-1",
+    "scheduled_at": 1735689600000,
+    "expires_at": 1735693200000,
+    "attempts": 0,
+    "error_code": null,
+    "sent_at": null,
+    "delivered_at": null,
+    "received_at": null,
+    "created_at": 1735689600000,
+    "updated_at": 1735689600000,
+    "body": "Hello from Relay"
+  }
+}

@@ -7,16 +7,16 @@ describe("GET /healthz", () => {
   test("returns 200 {status:'ok', version}", async () => {
     const app = buildApp({ version: "0.1.0-test" });
     const res = await app.fetch(new Request("http://test/healthz"));
-    expect(res.status).toBe(200);
-    const body: unknown = await res.json();
+    expect(res?.status).toBe(200);
+    const body: unknown = await res?.json();
     expect(body).toEqual({ status: "ok", version: "0.1.0-test" });
   });
 
   test("unknown route returns 404 error envelope, never 500", async () => {
     const app = buildApp({ version: "0.1.0-test" });
     const res = await app.fetch(new Request("http://test/nope"));
-    expect(res.status).toBe(404);
-    const body: unknown = await res.json();
+    expect(res?.status).toBe(404);
+    const body: unknown = await res?.json();
     expect(body).toEqual({
       error: { code: "not_found", message: "route not found" },
     });

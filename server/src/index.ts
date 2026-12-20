@@ -1,15 +1,24 @@
 import { buildApp } from "./app.ts";
 import { closeDb, openDb } from "./db/client.ts";
 import { runMigrations } from "./db/migrate.ts";
+import { systemClock } from "./lib/clock.ts";
 import { loadConfig, type Config } from "./lib/config.ts";
 import { configureLogger, getLogger } from "./lib/logger.ts";
+import { createRealtime, type PublishServer } from "./lib/realtime.ts";
+import { bootstrapAccount } from "./services/devices.ts";
+import type { MessageDeps } from "./services/messages.ts";
+import { sweeperTick } from "./services/sweeper.ts";
+import { WS_BACKPRESSURE_LIMIT, WS_MAX_PAYLOAD_LENGTH } from "./routes/ws.ts";
 
 const VERSION = "0.1.0";
+const SWEEPER_INTERVAL_MS = 30_000;
 
 /**
- * Boot sequence: config → logger → db open + migrate → serve → graceful
- * shutdown. Config errors are fatal before the logger exists, so they are
- * reported on stderr (variable names only, never values) and exit non-zero.
+ * Boot sequence: config → logger → db open + migrate → bootstrap account →
+ * realtime (late-bound to the server) → serve (WS bounded) → 30s sweeper
+ * interval → graceful shutdown. Config errors are fatal before the logger
+ * exists, so they are reported on stderr (variable names only, never
+ * values) and exit non-zero.
  */
 function loadConfigOrExit(): Config {
   try {
@@ -42,11 +51,39 @@ async function main(): Promise<void> {
     });
   }
 
-  const app = buildApp({ version: VERSION });
+  const bootstrap = await bootstrapAccount(handle.db, config);
+  log.info("primary account ready", { account_created: bootstrap.created });
+
+  // The realtime publish layer needs the Bun server instance, which only
+  // exists after Bun.serve returns — late-bind through a mutable holder so
+  // services can publish from the first request onward.
+  let liveServer: PublishServer | null = null;
+  const realtime = createRealtime(() => liveServer);
+
+  const messageDeps: MessageDeps = {
+    db: handle.db,
+    clock: systemClock,
+    config,
+    publish: realtime.publish,
+  };
+
+  const app = buildApp({
+    version: VERSION,
+    db: handle.db,
+    config,
+    clock: systemClock,
+    publish: realtime.publish,
+  });
+
   const server = Bun.serve({
     port: config.port,
     hostname: config.host,
-    fetch: app.fetch,
+    fetch: (req, srv) => app.fetch(req, srv),
+    websocket: {
+      ...app.websocket,
+      maxPayloadLength: WS_MAX_PAYLOAD_LENGTH,
+      backpressureLimit: WS_BACKPRESSURE_LIMIT,
+    },
     ...(config.tlsCertFile !== undefined && config.tlsKeyFile !== undefined
       ? {
           tls: {
@@ -56,6 +93,7 @@ async function main(): Promise<void> {
         }
       : {}),
   });
+  liveServer = server;
 
   log.info("relay server listening", {
     host: config.host,
@@ -64,6 +102,18 @@ async function main(): Promise<void> {
     tls: config.tlsCertFile !== undefined,
   });
 
+  const tick = (): void => {
+    try {
+      sweeperTick(messageDeps, systemClock.now());
+    } catch (err) {
+      log.error("sweeper tick failed", {
+        error: err instanceof Error ? err.message : "unknown error",
+      });
+    }
+  };
+  tick();
+  const sweeperTimer = setInterval(tick, SWEEPER_INTERVAL_MS);
+
   let shuttingDown = false;
   const shutdown = (signal: string): void => {
     if (shuttingDown) {
@@ -71,6 +121,7 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     log.info("shutting down", { signal });
+    clearInterval(sweeperTimer);
     void server.stop(false).then(() => {
       closeDb(handle);
       process.exit(0);

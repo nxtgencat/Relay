@@ -1,6 +1,7 @@
 import {
   and,
   asc,
+  count,
   desc,
   eq,
   gt,
@@ -375,6 +376,41 @@ export function listMessages(
   return { items, nextCursor };
 }
 
+export interface CountMessagesFilter {
+  readonly accountId: string;
+  readonly state?: MsgState;
+  readonly direction?: Direction;
+  readonly deviceId?: string;
+  readonly fromTs?: number;
+  readonly toTs?: number;
+}
+
+/** Total matching a list filter (wire list envelope `total`). */
+export function countMessages(db: DbOrTx, filter: CountMessagesFilter): number {
+  const conditions = [eq(messages.accountId, filter.accountId)];
+  if (filter.state !== undefined) {
+    conditions.push(eq(messages.state, filter.state));
+  }
+  if (filter.direction !== undefined) {
+    conditions.push(eq(messages.direction, filter.direction));
+  }
+  if (filter.deviceId !== undefined) {
+    conditions.push(eq(messages.deviceId, filter.deviceId));
+  }
+  if (filter.fromTs !== undefined) {
+    conditions.push(gte(messages.createdAt, filter.fromTs));
+  }
+  if (filter.toTs !== undefined) {
+    conditions.push(lte(messages.createdAt, filter.toTs));
+  }
+  const row = db
+    .select({ value: count() })
+    .from(messages)
+    .where(and(...conditions))
+    .get();
+  return row?.value ?? 0;
+}
+
 export function insertMessageEvent(
   db: DbOrTx,
   row: MessageEventInsert,
@@ -634,6 +670,50 @@ export function listWebhooksByAccount(
 
 export function getWebhook(db: DbOrTx, id: string): WebhookRow | undefined {
   return db.select().from(webhooks).where(eq(webhooks.id, id)).get();
+}
+
+export function updateWebhook(
+  db: DbOrTx,
+  id: string,
+  patch: Partial<Omit<WebhookRow, "id">>,
+): WebhookRow | undefined {
+  return db
+    .update(webhooks)
+    .set(patch)
+    .where(eq(webhooks.id, id))
+    .returning()
+    .get();
+}
+
+export function deleteWebhook(db: DbOrTx, id: string): void {
+  db.delete(webhooks).where(eq(webhooks.id, id)).run();
+}
+
+/** Mark a webhook's pending/claimed deliveries dead (webhook deleted). */
+export function retireWebhookDeliveries(db: DbOrTx, webhookId: string): number {
+  return db
+    .update(webhookDeliveries)
+    .set({ status: "dead" })
+    .where(
+      and(
+        eq(webhookDeliveries.webhookId, webhookId),
+        inArray(webhookDeliveries.status, ["pending", "claimed"]),
+      ),
+    )
+    .returning()
+    .all().length;
+}
+
+/**
+ * Remove a webhook's delivery rows. Required before deleting the webhook
+ * row itself: deliveries reference it with ON DELETE RESTRICT.
+ */
+export function deleteWebhookDeliveries(db: DbOrTx, webhookId: string): number {
+  return db
+    .delete(webhookDeliveries)
+    .where(eq(webhookDeliveries.webhookId, webhookId))
+    .returning()
+    .all().length;
 }
 
 export function insertWebhookDelivery(

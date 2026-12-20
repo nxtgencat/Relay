@@ -1,0 +1,11 @@
+{
+  "event": "sent",
+  "parts": [
+    {
+      "index": 0,
+      "result": "ok"
+    }
+  ],
+  "part_count": 1,
+  "at": 1735689600000
+}
