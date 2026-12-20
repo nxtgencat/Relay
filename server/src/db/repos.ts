@@ -6,6 +6,7 @@ import {
   gt,
   gte,
   inArray,
+  isNotNull,
   isNull,
   lt,
   lte,
@@ -585,6 +586,29 @@ export function purgeExpiredIdempotencyKeys(db: DbOrTx, now: number): number {
   return db
     .delete(idempotencyKeys)
     .where(lte(idempotencyKeys.expiresAt, now))
+    .returning()
+    .all().length;
+}
+
+/**
+ * Sweeper purge for crashed bulk batches: rows stamped with a batch_id
+ * that never received their response snapshot (server died mid-batch)
+ * would replay as 409 inflight forever. Delete only those older than
+ * `cutoff`; completed batches (response_json present) are untouched.
+ */
+export function purgeStaleBatchIdempotencyKeys(
+  db: DbOrTx,
+  cutoff: number,
+): number {
+  return db
+    .delete(idempotencyKeys)
+    .where(
+      and(
+        isNotNull(idempotencyKeys.batchId),
+        isNull(idempotencyKeys.responseJson),
+        lt(idempotencyKeys.createdAt, cutoff),
+      ),
+    )
     .returning()
     .all().length;
 }

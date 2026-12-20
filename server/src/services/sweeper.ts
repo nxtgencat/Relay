@@ -7,6 +7,7 @@ import {
   listAllDevices,
   listMessagesByStates,
   purgeExpiredIdempotencyKeys,
+  purgeStaleBatchIdempotencyKeys,
   updateDevice,
   type DbOrTx,
   type DeviceRow,
@@ -43,16 +44,22 @@ import { enqueueEvents } from "./webhooks.ts";
  * last-resort fallback for manually inserted rows with no events.
  *
  * Revoke-cleared `claimed` rows (claimed_by NULL, lease fields cleared by
- * devices.revokeDevice) are lease-expired once they are 15m past claim
- * entry, per the Task 5 brief; see task-5-report.md for the tension with
- * the domain `revoked` event (which the sweeper does not use).
+ * devices.revokeDevice) release IMMEDIATELY via the domain `revoked`
+ * event (claimed→pending, no attempts increment — T3/controller ruling,
+ * fix-loop round 1). Rows with a live claimant keep the lease-expired
+ * path (attempts+1). Idempotency purge also deletes stale crashed bulk
+ * batches (batch_id set, response_json NULL, created >1h ago).
  */
 
 export const HEARTBEAT_INTERVAL_MS = 60_000;
 export const PRESENCE_THRESHOLD_MS = 3 * HEARTBEAT_INTERVAL_MS;
+/** Crashed bulk batches (no response_json) older than this are purged. */
+export const STALE_BATCH_MS = 3_600_000;
 
 export interface SweeperResult {
   readonly leaseExpired: number;
+  /** claimed rows released via domain `revoked` (no attempt burned). */
+  readonly revokedReleased: number;
   readonly sendingTimeout: number;
   /** pending/claimed TTL expiry (excludes unknown ageing). */
   readonly ttlExpired: number;
@@ -181,6 +188,7 @@ function publishDoorbell(deps: MessageDeps, row: MessageRow): void {
 export function sweeperTick(deps: MessageDeps, now: number): SweeperResult {
   const log = logOf(deps);
   let leaseExpired = 0;
+  let revokedReleased = 0;
   let sendingTimeout = 0;
   let ttlExpired = 0;
   let unknownExpired = 0;
@@ -224,17 +232,24 @@ export function sweeperTick(deps: MessageDeps, now: number): SweeperResult {
     });
   }
 
-  // -- Lease expiry --------------------------------------------------------
+  // -- Claim release: revoke-cleared rows immediately, lease expiry else --
   try {
     for (const candidate of listMessagesByStates(deps.db, ["claimed"])) {
+      let pickedRevoked = false;
       const outcome = transitionOne(
         deps,
         now,
-        "lease_expired",
+        "claim_release",
         candidate.id,
         (tx, row) => {
           if (row.state !== "claimed") {
             return null;
+          }
+          // claimed_by NULL ⇒ revokeDevice already released the claimant:
+          // free the message now via `revoked`, burning no attempt.
+          if (row.claimedBy === null) {
+            pickedRevoked = true;
+            return { event: { type: "revoked" }, reason: "revoked" };
           }
           const deadline = leaseDeadline(tx, row);
           if (deadline !== undefined && deadline <= now) {
@@ -247,13 +262,17 @@ export function sweeperTick(deps: MessageDeps, now: number): SweeperResult {
         },
       );
       if (outcome?.applied === true) {
-        leaseExpired += 1;
+        if (pickedRevoked) {
+          revokedReleased += 1;
+        } else {
+          leaseExpired += 1;
+        }
       }
     }
   } catch (err) {
     log.error("sweeper phase failed", {
       error: errText(err),
-      phase: "lease_expired",
+      phase: "claim_release",
     });
   }
 
@@ -419,10 +438,12 @@ export function sweeperTick(deps: MessageDeps, now: number): SweeperResult {
     });
   }
 
-  // -- Idempotency purge -----------------------------------------------------
+  // -- Idempotency purge (expired windows + stale crashed bulk batches) ---
   try {
     idempotencyPurged = deps.db.transaction(
-      (tx) => purgeExpiredIdempotencyKeys(tx, now),
+      (tx) =>
+        purgeExpiredIdempotencyKeys(tx, now) +
+        purgeStaleBatchIdempotencyKeys(tx, now - STALE_BATCH_MS),
       { behavior: "immediate" },
     );
   } catch (err) {
@@ -434,6 +455,7 @@ export function sweeperTick(deps: MessageDeps, now: number): SweeperResult {
 
   return {
     leaseExpired,
+    revokedReleased,
     sendingTimeout,
     ttlExpired,
     unknownExpired,

@@ -7,6 +7,7 @@ import {
   getIdempotencyKey,
   getMessage as getMessageRow,
   insertDevice,
+  insertIdempotencyKey,
   insertMessage,
   insertWebhook,
   listMessageEvents,
@@ -14,10 +15,13 @@ import {
 } from "../src/db/repos.ts";
 import { FakeClock } from "../src/lib/clock.ts";
 import { loadConfig, type Config } from "../src/lib/config.ts";
+import { AppError } from "../src/lib/errors.ts";
 import { getLogger } from "../src/lib/logger.ts";
 import { bootstrapAccount, revokeDevice } from "../src/services/devices.ts";
 import {
+  bulkSend,
   claimMessages,
+  computeFingerprint,
   reportMessage,
   sendMessage,
   type MessageDeps,
@@ -136,6 +140,23 @@ function reportOk(
   );
 }
 
+function expectAppError(
+  fn: () => unknown,
+  status: number,
+  code: string,
+): AppError {
+  try {
+    fn();
+  } catch (err) {
+    expect(err).toBeInstanceOf(AppError);
+    const appErr = err as AppError;
+    expect(appErr.status).toBe(status);
+    expect(appErr.code).toBe(code);
+    return appErr;
+  }
+  throw new Error(`expected AppError ${status} ${code}, but nothing thrown`);
+}
+
 function webhookCount(eventType: string): number {
   const row = handle?.sqlite
     .query("SELECT COUNT(*) AS c FROM webhook_deliveries WHERE event_type = ?")
@@ -182,7 +203,7 @@ describe("sweeper lease expiry", () => {
     ).toBe(NOW + LEASE_MS + 7 * 24 * HOUR);
   });
 
-  test("revoke-cleared claimed row (claimed_by NULL) lease-expires from claim entry time", async () => {
+  test("revoke-cleared claimed row (claimed_by NULL) releases immediately via revoked event, attempts unchanged", async () => {
     const env = await setup();
     addDevice(env, "dev_a");
     const msgId = sendAndClaim(env, "sw-lease-3");
@@ -192,16 +213,20 @@ describe("sweeper lease expiry", () => {
     expect(cleared?.claimedBy).toBeNull();
     expect(cleared?.claimedAt).toBeNull();
 
-    // Not yet 15m from claim entry: orphan claimed row is left alone.
+    // Next tick (well before the 15m lease deadline): released at once,
+    // no attempt burned (domain revoked semantics — controller ruling).
     env.clock.advance(60_000);
-    sweeperTick(env.deps, env.clock.now());
-    expect(getMessageRow(env.db, msgId)?.state).toBe("claimed");
-
-    env.clock.advance(LEASE_MS - 60_000);
-    sweeperTick(env.deps, env.clock.now());
+    const res = sweeperTick(env.deps, env.clock.now());
+    expect(res.revokedReleased).toBe(1);
+    expect(res.leaseExpired).toBe(0);
     const row = getMessageRow(env.db, msgId);
     expect(row?.state).toBe("pending");
-    expect(row?.attempts).toBe(1);
+    expect(row?.attempts).toBe(0);
+    expect(row?.claimedBy).toBeNull();
+    expect(row?.leaseExpiresAt).toBeNull();
+    const reasons = listMessageEvents(env.db, msgId).map((e) => e.reason);
+    expect(reasons).toContain("revoked");
+    expect(reasons).not.toContain("lease_expired");
   });
 });
 
@@ -425,7 +450,78 @@ describe("sweeper doorbell + idempotency purge + robustness", () => {
     expect(() => {
       res = sweeperTick(env.deps, NOW);
     }).not.toThrow();
-    expect(res?.leaseExpired).toBe(1);
+    // claimed_by NULL → immediate revoke-release, no attempt burned.
+    expect(res?.revokedReleased).toBe(1);
+    expect(res?.leaseExpired).toBe(0);
     expect(getMessageRow(env.db, "msg_corrupt")?.state).toBe("pending");
+    expect(getMessageRow(env.db, "msg_corrupt")?.attempts).toBe(0);
+  });
+
+  test("stale bulk batch (no response_json, >1h) purged and key reusable; fresh and completed batches untouched", async () => {
+    const env = await setup();
+    addDevice(env, "dev_a");
+    const staleInput = { messages: [{ to: PHONE, body: "stale batch" }] };
+    const freshInput = { messages: [{ to: PHONE, body: "fresh batch" }] };
+    const staleFp = computeFingerprint("POST /v1/messages/bulk", staleInput);
+    const freshFp = computeFingerprint("POST /v1/messages/bulk", freshInput);
+
+    // Crashed batch from 2h ago: batch row, never completed.
+    insertIdempotencyKey(env.db, {
+      accountId: "acc_primary",
+      key: "sw-batch-stale",
+      fingerprint: staleFp,
+      messageId: null,
+      batchId: "batch_stale",
+      responseJson: null,
+      createdAt: NOW - 2 * HOUR,
+      expiresAt: null,
+    });
+    // In-flight batch from just now: must survive.
+    insertIdempotencyKey(env.db, {
+      accountId: "acc_primary",
+      key: "sw-batch-fresh",
+      fingerprint: freshFp,
+      messageId: null,
+      batchId: "batch_fresh",
+      responseJson: null,
+      createdAt: NOW,
+      expiresAt: null,
+    });
+    // Completed batch from 2h ago: this rule must not touch it
+    // (response_json present; expires_at NULL in this synthetic row).
+    insertIdempotencyKey(env.db, {
+      accountId: "acc_primary",
+      key: "sw-batch-done",
+      fingerprint: staleFp,
+      messageId: null,
+      batchId: "batch_done",
+      responseJson: JSON.stringify({ results: [] }),
+      createdAt: NOW - 2 * HOUR,
+      expiresAt: null,
+    });
+
+    const res = sweeperTick(env.deps, NOW);
+    expect(res.idempotencyPurged).toBe(1);
+    expect(
+      getIdempotencyKey(env.db, "acc_primary", "sw-batch-stale"),
+    ).toBeUndefined();
+    expect(
+      getIdempotencyKey(env.db, "acc_primary", "sw-batch-fresh"),
+    ).toBeDefined();
+    expect(
+      getIdempotencyKey(env.db, "acc_primary", "sw-batch-done"),
+    ).toBeDefined();
+
+    // Purged key is reusable for a clean bulk send.
+    const sent = bulkSend(env.deps, ADMIN, staleInput, "sw-batch-stale");
+    expect(sent.replayed).toBe(false);
+    expect(sent.results[0]?.message_id).toBeTruthy();
+
+    // Fresh inflight batch still blocks its key with 409.
+    expectAppError(
+      () => bulkSend(env.deps, ADMIN, freshInput, "sw-batch-fresh"),
+      409,
+      "idempotency_inflight",
+    );
   });
 });
