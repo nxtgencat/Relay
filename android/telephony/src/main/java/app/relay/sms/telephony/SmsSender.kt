@@ -10,6 +10,7 @@ import app.relay.sms.core.ClaimedMessage
 import app.relay.sms.core.MarkerState
 import app.relay.sms.core.ReportPart
 import app.relay.sms.core.ReportPayload
+import app.relay.sms.core.SubscriptionRef
 import app.relay.sms.core.UplinkKind
 import app.relay.sms.core.WireErrorCodes
 import app.relay.sms.data.db.MarkerRepository
@@ -129,7 +130,7 @@ class SmsSender(
         // 4. Marker BEFORE resolution and BEFORE radio. An existing marker
         //    => duplicate_skip, never re-send and never NO_SIM — even if
         //    the SIM vanished after the first claim.
-        if (!markerRepository.markRadioAttempted(msg.id, msg.subscriptionRef)) {
+        if (!markerRepository.markRadioAttempted(msg.id, msg.subscriptionRef ?: SubscriptionRef.Default)) {
             enqueueReport(
                 msg,
                 UplinkKind.DUPLICATE_SKIP,
@@ -143,7 +144,7 @@ class SmsSender(
         //    the default SIM; a Default miss gets the identical NO_SIM
         //    terminal treatment.
         val subId = try {
-            subscriptionResolver.resolve(msg.subscriptionRef)
+            subscriptionResolver.resolve(msg.subscriptionRef ?: SubscriptionRef.Default)
         } catch (e: Exception) {
             null
         }

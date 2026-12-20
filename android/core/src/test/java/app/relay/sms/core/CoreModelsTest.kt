@@ -96,7 +96,7 @@ class CoreModelsTest {
         assertEquals(msg, decodedMsg)
         assertEquals("default", Json.decodeFromString<ClaimedMessage>(
             """{"id":"m","to":"+1","body":"b","expires_at":1}""",
-        ).subscriptionRef.wire)
+        ).subscriptionRef?.wire)
 
         val payload = ReportPayload(
             messageId = "msg_1",

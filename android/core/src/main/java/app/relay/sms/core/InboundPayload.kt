@@ -18,5 +18,7 @@ data class InboundPayload(
     @SerialName("from") val from: String,
     @SerialName("body") val body: String,
     @SerialName("received_at") val receivedAt: Long,
-    @SerialName("subscription_ref") val subscriptionRef: String,
+    // Optional on the wire (server `subscriptionRefSchema.optional()`): null
+    // is omitted on encode and decodes to null when absent.
+    @SerialName("subscription_ref") val subscriptionRef: String? = null,
 )

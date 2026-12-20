@@ -148,7 +148,7 @@ class SmsSenderTest {
     @Test
     fun duplicateMarkerSkipsRadioAndReportsDuplicateSkip() = runTest {
         val msg = msg()
-        assertTrue(markers.markRadioAttempted(msg.id, msg.subscriptionRef))
+        assertTrue(markers.markRadioAttempted(msg.id, msg.subscriptionRef ?: SubscriptionRef.Default))
         val radio = FakeRadioGateway()
 
         val outcome = sender(radio).send(msg)
@@ -333,7 +333,7 @@ class SmsSenderTest {
             decodePayload(rows.single().payloadJson).parts.single().result,
         )
         // A re-claim after the reset can attempt the radio again.
-        assertTrue(markers.markRadioAttempted(msg.id, msg.subscriptionRef))
+        assertTrue(markers.markRadioAttempted(msg.id, msg.subscriptionRef ?: SubscriptionRef.Default))
     }
 
     @Test
@@ -414,7 +414,7 @@ class SmsSenderTest {
         // Marker FIRST: an already-claimed message stays duplicate_skip even
         // when resolution would now fail (SIM removed since the first claim).
         val msg = msg(id = "msg_dup_nosim")
-        assertTrue(markers.markRadioAttempted(msg.id, msg.subscriptionRef))
+        assertTrue(markers.markRadioAttempted(msg.id, msg.subscriptionRef ?: SubscriptionRef.Default))
         val radio = FakeRadioGateway()
         val noSims = resolver(subs = emptyList())
 

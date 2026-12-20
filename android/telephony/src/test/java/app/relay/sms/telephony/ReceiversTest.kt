@@ -256,7 +256,7 @@ class ReceiversTest {
     @Test
     fun sentHandle_resultOk_enqueuesSentRowAndMarksSent() = runTest {
         val m = msg()
-        assertTrue(markers.markRadioAttempted(m.id, m.subscriptionRef))
+        assertTrue(markers.markRadioAttempted(m.id, m.subscriptionRef ?: SubscriptionRef.Default))
         val receiver = SentResultReceiver()
 
         receiver.handleSent(m.id, part = 0, partCount = 1, resultCode = Activity.RESULT_OK)
@@ -275,7 +275,7 @@ class ReceiversTest {
     @Test
     fun sentHandle_genericFailure_terminalFailedMarkerKept() = runTest {
         val m = msg()
-        assertTrue(markers.markRadioAttempted(m.id, m.subscriptionRef))
+        assertTrue(markers.markRadioAttempted(m.id, m.subscriptionRef ?: SubscriptionRef.Default))
         val receiver = SentResultReceiver()
 
         receiver.handleSent(
@@ -295,7 +295,7 @@ class ReceiversTest {
     @Test
     fun sentHandle_retryable_resetsMarkerViaSeam() = runTest {
         val m = msg()
-        assertTrue(markers.markRadioAttempted(m.id, m.subscriptionRef))
+        assertTrue(markers.markRadioAttempted(m.id, m.subscriptionRef ?: SubscriptionRef.Default))
         val receiver = SentResultReceiver()
 
         receiver.handleSent(
@@ -345,7 +345,7 @@ class ReceiversTest {
     @Test
     fun deliveryHandle_resultCanceled_zeroRows() = runTest {
         val m = msg()
-        assertTrue(markers.markRadioAttempted(m.id, m.subscriptionRef))
+        assertTrue(markers.markRadioAttempted(m.id, m.subscriptionRef ?: SubscriptionRef.Default))
         val receiver = DeliveryResultReceiver()
 
         receiver.handleDelivery(
@@ -360,7 +360,7 @@ class ReceiversTest {
     @Test
     fun deliveryHandle_resultOk_deliveredRow() = runTest {
         val m = msg()
-        assertTrue(markers.markRadioAttempted(m.id, m.subscriptionRef))
+        assertTrue(markers.markRadioAttempted(m.id, m.subscriptionRef ?: SubscriptionRef.Default))
         val receiver = DeliveryResultReceiver()
 
         receiver.handleDelivery(
@@ -395,7 +395,7 @@ class ReceiversTest {
     @Test
     fun deliveryHandle_otherCodeWithErrorCodeExtra_failedMapped() = runTest {
         val m = msg()
-        assertTrue(markers.markRadioAttempted(m.id, m.subscriptionRef))
+        assertTrue(markers.markRadioAttempted(m.id, m.subscriptionRef ?: SubscriptionRef.Default))
         val receiver = DeliveryResultReceiver()
 
         receiver.handleDelivery(
