@@ -28,7 +28,7 @@ Common failure modes extracted: plaintext phone secrets (×5), FCM hard lock-in,
 6. **Android** (ADR-006): modules app/core/data/telephony/connection; manual DI; Room (2.8.5/Room3 by spike, ADR-009) + DataStore + Keystore secrets; system-service `SmsManager.createForSubscriptionId`, `FLAG_IMMUTABLE` part intents [DOC §6]; **never default SMS app** — runtime perms + `SMS_RECEIVED` permanently (accepted: API37 OTP-withholding 3h [DOC §3], no provider-write, MMS dropped).
 7. **Distribution** (ADR-007): direct (GitHub/F-Droid/Obtainium + self-update) / fdroid channels only. **No Play** — Play distribution is Google and its SMS policy requires default-handler status [DOC §9]; both excluded by constraint. Q1 resolved accordingly.
 8. **Shared core** (ADR-008): none. JSON Schemas + golden fixtures both sides. Rust UniFFI dividend (one impl, two peer endpoints) evaporates for client↔server; KMP unjustified.
-9. **Libraries/tooling** (ADR-009): built-ins first, then verified picks — server: Zod, Drizzle, LogTape, zod-openapi, uqr, libphonenumber-js (Hono evaluated, rejected as unneeded); Android: OkHttp, CameraX+ZXing QR, libphonenumber-android, custom JSONL logger; tooling: Biome, ktlint, lefthook, one `ci` gate. Latest stable at install, always.
+9. **Libraries/tooling** (ADR-009): built-ins first, then verified picks — server: Zod, Drizzle, LogTape, zod-openapi, uqr, libphonenumber-js (Hono evaluated, rejected as unneeded); Android: OkHttp, CameraX+ZXing QR, libphonenumber-android, custom JSONL logger; tooling: Bun built-in lint/fmt/check (Biome rejected as redundant post-1.5), ktlint, lefthook, one `ci` gate. Latest stable at install, always.
 
 ## 3. System diagram
 

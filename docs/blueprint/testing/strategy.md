@@ -2,7 +2,7 @@
 
 SHA: n/a (greenfield)
 
-Tooling (ADR-009): single `scripts/ci.sh` gate (typecheck → Biome lint/format-check → ktlint/Android Lint → hygiene/doc-sync → tests → build); lefthook pre-commit; `bun audit` + OSV-Scanner + Dependabot; Betterleaks `--redact` (validation OFF); k6 load/soak; Maestro/Roborazzi adopt-later behind spikes; Changie changelog.
+Tooling (ADR-009): single `scripts/ci.sh` gate (typecheck → `bun lint`/`bun fmt --check` → ktlint/Android Lint → hygiene/doc-sync → tests → build); lefthook pre-commit; `bun audit` + OSV-Scanner + Dependabot; Betterleaks `--redact` (validation OFF); k6 load/soak; Maestro/Roborazzi adopt-later behind spikes; Changie changelog.
 
 Server (`bun test`): state-machine transition table (every row UNIT.server-messages) w/ fake clock; idempotency replay/conflict; claim race (2 conns); webhook signature vectors + retry schedule + SSRF table; pairing expiry/replay/rate-limit; migration fixtures; OpenAPI ⊆ schemas check.
 
