@@ -33,8 +33,8 @@ if ! printf '%s\n' "$deprecation_hits" | grep -q 'LegacySmsFactory\.kt'; then
 fi
 echo "    clean (only LegacySmsFactory.kt)"
 
-echo "==> Unit tests + lint + flavor assembles"
-./gradlew --console=plain testDebugUnitTest lint assembleDirectDebug assembleFdroidDebug
+echo "==> Unit tests + lint + flavor assembles (debug + release; R8 breaks must fail CI, M6 Task 2)"
+./gradlew --console=plain testDebugUnitTest lint assembleDirectDebug assembleFdroidDebug :app:assembleDirectRelease :app:assembleFdroidRelease
 
 echo "==> GMS gate: no com.google.mlkit / com.google.android.gms / firebase in either flavor"
 for flavor in direct fdroid; do

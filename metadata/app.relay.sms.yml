@@ -1,0 +1,44 @@
+# F-Droid metadata for Relay -- staging copy in this repo (ADR-007: the
+# F-Droid submission happens from fdroiddata; this file becomes
+# metadata/app.relay.sms.yml there at first submission).
+#
+# Field names verified against the F-Droid Build Metadata Reference
+# (https://f-droid.org/docs/Build_Metadata_Reference/, fetched 2026-12-30):
+#   - ApplicationID: app.relay.sms -- in fdroiddata format there is NO
+#     ApplicationID field; the file name itself carries the application ID
+#     (this file must stay named app.relay.sms.yml). Listed here only as a
+#     reminder of that convention; do not add it as a YAML key.
+#   - gradle flavour below is `fdroid`, not `yes`: per the reference, for
+#     projects with flavours `yes` builds every flavour separately (that
+#     would also build the direct flavour, which F-Droid must not ship);
+#     naming the flavour makes fdroidserver run assembleFdroidRelease.
+#   - commit: v0.1.0 is a placeholder for the first tag; the reference
+#     asks for the full commit hash -- replace at first F-Droid submission.
+# AntiFeatures: omitted -- the field is optional and Relay has none (no
+# ads, no tracking, no non-free assets/deps; self-hostable server).
+
+Categories:
+  - Connectivity
+# TODO(owner): confirm license before first F-Droid submission
+License: Apache-2.0
+AuthorName: Relay contributors
+SourceCode: https://github.com/nxtgencat/relay
+IssueTracker: https://github.com/nxtgencat/relay/issues
+Summary: SMS gateway -- send and receive SMS via your own server
+Description: |
+  Relay turns an Android phone into an SMS gateway for a self-hosted
+  Relay server. Dashboard and API clients send SMS through the phone's
+  SIMs, and incoming SMS are forwarded to the server for webhook
+  delivery. Relay is not a messaging app and does not replace your
+  default SMS app; it needs a Relay server you run yourself.
+
+RepoType: git
+Repo: https://github.com/nxtgencat/relay.git
+
+Builds:
+  - versionName: '0.1.0'
+    versionCode: 1
+    commit: v0.1.0
+    subdir: android
+    gradle:
+      - fdroid

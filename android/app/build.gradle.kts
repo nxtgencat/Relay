@@ -3,6 +3,21 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Release signing (M6 Task 2, ADR-007): env-driven only. The release
+// signing config is created ONLY when all four RELAY_KEYSTORE_* vars are
+// set and non-blank; otherwise release builds are unsigned and a warning
+// is printed. Never commit a keystore or passwords.
+val relayKeystorePath = System.getenv("RELAY_KEYSTORE_PATH")
+val relayKeystorePassword = System.getenv("RELAY_KEYSTORE_PASSWORD")
+val relayKeyAlias = System.getenv("RELAY_KEY_ALIAS")
+val relayKeyPassword = System.getenv("RELAY_KEY_PASSWORD")
+val relayHasSigning =
+    listOf(relayKeystorePath, relayKeystorePassword, relayKeyAlias, relayKeyPassword)
+        .all { !it.isNullOrBlank() }
+if (!relayHasSigning) {
+    logger.warn("release unsigned: set RELAY_KEYSTORE_* env to sign")
+}
+
 android {
     namespace = "app.relay.sms"
     // API 37 family: Compose 1.13.1 (BOM 2026.12.00) AARs require >= 37.1.
@@ -16,8 +31,16 @@ android {
         applicationId = "app.relay.sms"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        // Versions come from -PversionCode/-PversionName gradle properties
+        // only; defaults 1 / "0.1.0" below. No timestamps or git hashes are
+        // baked in (reproducible builds). NOTE: server/scripts/gen-feed.sh
+        // (Task 1) extracts the fallback default version code from the
+        // first plain numeric version-code assignment in defaultConfig and
+        // fails if none is numeric -- keep the next line in sync with the
+        // fallback on the line after it.
+        // versionCode = 1
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("versionName") as String?) ?: "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -32,12 +55,29 @@ android {
         }
     }
 
+    // Created ONLY when RELAY_KEYSTORE_* env is fully set (see top of
+    // file); otherwise release APKs are unsigned (and a warning printed).
+    signingConfigs {
+        if (relayHasSigning) {
+            create("release") {
+                storeFile = file(relayKeystorePath!!)
+                storePassword = relayKeystorePassword
+                keyAlias = relayKeyAlias
+                keyPassword = relayKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
         }
         release {
-            isMinifyEnabled = false
+            if (relayHasSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
