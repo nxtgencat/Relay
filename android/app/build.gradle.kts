@@ -34,11 +34,8 @@ android {
         // Versions come from -PversionCode/-PversionName gradle properties
         // only; defaults 1 / "0.1.0" below. No timestamps or git hashes are
         // baked in (reproducible builds). NOTE: server/scripts/gen-feed.sh
-        // (Task 1) extracts the fallback default version code from the
-        // first plain numeric version-code assignment in defaultConfig and
-        // fails if none is numeric -- keep the next line in sync with the
-        // fallback on the line after it.
-        // versionCode = 1
+        // extracts the fallback default from the elvis `?: <n>` on the
+        // versionCode line below -- keep the two in sync.
         versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
         versionName = (project.findProperty("versionName") as String?) ?: "0.1.0"
 

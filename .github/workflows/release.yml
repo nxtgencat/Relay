@@ -57,16 +57,35 @@ jobs:
           RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
           RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
         run: ./gradlew :app:assembleDirectRelease --console=plain
-      - name: Name APK, generate stable.json feed
+      - name: Name APK, generate stable.json feed (signed builds only)
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          APK_OUT="relay-${VERSION}-direct.apk"
-          cp android/app/build/outputs/apk/direct/release/app-direct-release.apk "$APK_OUT"
-          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${APK_OUT}"
-          bash server/scripts/gen-feed.sh "$GITHUB_REF_NAME" "$APK_OUT" "$APK_URL" > stable.json
-          cat stable.json
-          echo "APK_OUT=$APK_OUT" >> "$GITHUB_ENV"
-      - name: Publish GitHub Release assets
+          APK_SRC="$(ls android/app/build/outputs/apk/direct/release/app-direct-release*.apk 2>/dev/null | head -1 || true)"
+          if [ -z "$APK_SRC" ]; then
+            echo "::error::no direct release APK found under android/app/build/outputs/apk/direct/release/"
+            exit 1
+          fi
+          case "$(basename "$APK_SRC")" in
+            *"-unsigned.apk")
+              echo "::warning::unsigned APK — set RELAY_KEYSTORE_* secrets for installable release"
+              APK_OUT="relay-${VERSION}-direct-unsigned.apk"
+              cp "$APK_SRC" "$APK_OUT"
+              echo "Skipping stable.json generation: the feed must never point at an unsigned APK."
+              echo "APK_OUT=$APK_OUT" >> "$GITHUB_ENV"
+              echo "FEED_GENERATED=false" >> "$GITHUB_ENV"
+              ;;
+            *)
+              APK_OUT="relay-${VERSION}-direct.apk"
+              cp "$APK_SRC" "$APK_OUT"
+              APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${APK_OUT}"
+              bash server/scripts/gen-feed.sh "$GITHUB_REF_NAME" "$APK_OUT" "$APK_URL" > stable.json
+              cat stable.json
+              echo "APK_OUT=$APK_OUT" >> "$GITHUB_ENV"
+              echo "FEED_GENERATED=true" >> "$GITHUB_ENV"
+              ;;
+          esac
+      - name: Publish GitHub Release assets (signed, with stable.json feed)
+        if: env.FEED_GENERATED == 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
@@ -75,3 +94,12 @@ jobs:
             dist/*
             ${{ env.APK_OUT }}
             stable.json
+      - name: Publish GitHub Release assets (unsigned APK, no feed)
+        if: env.FEED_GENERATED != 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          files: |
+            dist/*
+            ${{ env.APK_OUT }}

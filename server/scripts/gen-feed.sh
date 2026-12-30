@@ -6,7 +6,10 @@
 #   {"version_code":N,"version_name":"X.Y.Z","apk_url":"...",
 #    "sha256":"<64 hex>","size_bytes":N}
 # version_code: $VERSION_CODE env override wins, else parsed from the
-# defaultConfig block of android/app/build.gradle.kts.
+# defaultConfig block of android/app/build.gradle.kts: primary source is
+# the elvis fallback `?: <n>` on the versionCode assignment line (the
+# -PversionCode property default), fallback is a plain numeric
+# versionCode assignment (incl. a legacy `// versionCode = <n>` comment).
 # version_name: tag stripped of its leading "v".
 # apk_url must match the pinned GitHub Releases download pattern
 # (M6 plan Global Constraints: https feed, github.com releases only).
@@ -43,10 +46,20 @@ if [ -z "$VERSION_CODE" ]; then
     exit 1
   fi
   VERSION_CODE="$(
-    sed -n '/defaultConfig/,/}/p' "$GRADLE_FILE" \
-      | grep -E 'versionCode[[:space:]]*=' \
-      | head -1 \
-      | sed -E 's/.*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/'
+    {
+      # Primary: `?: <n>` fallback on the versionCode assignment line, e.g.
+      #   versionCode = (...findProperty("versionCode")...)?.toIntOrNull() ?: 1
+      sed -n '/defaultConfig/,/}/p' "$GRADLE_FILE" \
+        | grep -E 'versionCode[[:space:]]*=' \
+        | sed -nE 's/.*\?:[[:space:]]*([0-9]+).*/\1/p' \
+        | head -1
+      # Fallback: plain numeric versionCode assignment (e.g. a legacy
+      # `// versionCode = 1` comment line or a literal default).
+      sed -n '/defaultConfig/,/}/p' "$GRADLE_FILE" \
+        | grep -E 'versionCode[[:space:]]*=' \
+        | sed -nE 's/.*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' \
+        | head -1
+    } | grep -E '^[0-9]+$' | head -1 || true
   )"
 fi
 if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]]; then
