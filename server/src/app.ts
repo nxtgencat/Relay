@@ -53,6 +53,7 @@ import {
 import {
   createWebhookHandler,
   deleteWebhookHandler,
+  listWebhookDeliveriesHandler,
   listWebhooksHandler,
   updateWebhookHandler,
 } from "./routes/webhooks.ts";
@@ -167,6 +168,11 @@ export const routeTable: readonly RouteDef[] = [
     method: "DELETE",
     pattern: "/v1/webhooks/:id",
     handler: deleteWebhookHandler,
+  },
+  {
+    method: "GET",
+    pattern: "/v1/webhooks/:id/deliveries",
+    handler: listWebhookDeliveriesHandler,
   },
 
   {

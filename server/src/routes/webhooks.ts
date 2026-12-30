@@ -1,8 +1,10 @@
 import {
   createWebhookRequestSchema,
+  listWebhookDeliveriesQuerySchema,
   updateWebhookRequestSchema,
 } from "../protocol/schemas.ts";
-import { parseJsonBody } from "../lib/validate.ts";
+import { parseJsonBody, parseQuery } from "../lib/validate.ts";
+import { listWebhookDeliveriesForAccount } from "../services/webhook-delivery.ts";
 import {
   createWebhook,
   deleteWebhookRecord,
@@ -78,6 +80,23 @@ export async function updateWebhookHandler(
     webhook: result.webhook,
     ...(result.secret !== undefined ? { secret: result.secret } : {}),
   });
+}
+
+/** GET /v1/webhooks/:id/deliveries — payload excluded (dashboard list). */
+export async function listWebhookDeliveriesHandler(
+  ctx: RouteCtx,
+  req: Request,
+  params: Readonly<Record<string, string>>,
+): Promise<Response> {
+  const query = parseQuery(req, listWebhookDeliveriesQuerySchema);
+  const actor = requireScopeActor(ctx, req, "webhooks:manage");
+  const items = listWebhookDeliveriesForAccount(
+    requireDb(ctx),
+    actor.accountId,
+    params["id"] ?? "",
+    query.limit ?? 50,
+  );
+  return jsonResponse({ items });
 }
 
 export async function deleteWebhookHandler(

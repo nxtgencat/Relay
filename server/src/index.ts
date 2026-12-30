@@ -8,6 +8,7 @@ import { createRealtime, type PublishServer } from "./lib/realtime.ts";
 import { bootstrapAccount } from "./services/devices.ts";
 import type { MessageDeps } from "./services/messages.ts";
 import { sweeperTick } from "./services/sweeper.ts";
+import { drainDueWebhooks } from "./services/webhook-delivery.ts";
 import { WS_BACKPRESSURE_LIMIT, WS_MAX_PAYLOAD_LENGTH } from "./routes/ws.ts";
 import packageJson from "../package.json" with { type: "json" };
 
@@ -111,6 +112,17 @@ async function main(): Promise<void> {
         error: err instanceof Error ? err.message : "unknown error",
       });
     }
+    // Webhook drain on the same 30s cadence (accepted simplification vs
+    // immediate-on-enqueue); drainDueWebhooks never throws, catch is belt
+    // and braces. Lease claims keep overlapping ticks from double-sending.
+    void drainDueWebhooks(
+      { db: handle.db, config, clock: systemClock },
+      systemClock.now(),
+    ).catch((err: unknown) => {
+      log.error("webhook drain failed", {
+        error: err instanceof Error ? err.message : "unknown error",
+      });
+    });
   };
   tick();
   const sweeperTimer = setInterval(tick, SWEEPER_INTERVAL_MS);

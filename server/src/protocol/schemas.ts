@@ -1,7 +1,11 @@
 import { z } from "zod";
 import "zod-openapi";
 
-import { DIRECTIONS, MSG_STATES } from "../db/schema/index.ts";
+import {
+  DELIVERY_STATUSES,
+  DIRECTIONS,
+  MSG_STATES,
+} from "../db/schema/index.ts";
 import { SCOPES } from "../lib/auth.ts";
 import { WEBHOOK_EVENT_TYPES } from "../services/webhooks.ts";
 
@@ -489,6 +493,34 @@ export const updateWebhookResponseSchema = z
 export const listWebhooksResponseSchema = z
   .strictObject({ items: z.array(webhookDtoSchema) })
   .meta({ id: "ListWebhooksResponse" });
+
+/** Delivery row for the dashboard list — payload deliberately excluded. */
+export const webhookDeliveryDtoSchema = z
+  .strictObject({
+    id: z.string(),
+    event_type: z.string(),
+    attempts: z.number().int(),
+    last_status: z.string().nullable(),
+    status: z.enum(DELIVERY_STATUSES),
+    next_attempt_at: z.number().int(),
+    created_at: z.number().int(),
+  })
+  .meta({ id: "WebhookDeliveryDto" });
+export type WebhookDeliveryDto = z.infer<typeof webhookDeliveryDtoSchema>;
+
+export const listWebhookDeliveriesQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+});
+export type ListWebhookDeliveriesQuery = z.infer<
+  typeof listWebhookDeliveriesQuerySchema
+>;
+
+export const listWebhookDeliveriesResponseSchema = z
+  .strictObject({ items: z.array(webhookDeliveryDtoSchema) })
+  .meta({ id: "ListWebhookDeliveriesResponse" });
+export type ListWebhookDeliveriesResponse = z.infer<
+  typeof listWebhookDeliveriesResponseSchema
+>;
 
 // ----------------------------------------------------------------------- auth
 

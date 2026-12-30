@@ -30,6 +30,8 @@ import {
   inboundMessageResponseSchema,
   listApiKeysResponseSchema,
   listDevicesResponseSchema,
+  listWebhookDeliveriesQuerySchema,
+  listWebhookDeliveriesResponseSchema,
   listMessagesQuerySchema,
   listMessagesResponseSchema,
   listWebhooksResponseSchema,
@@ -334,6 +336,21 @@ function buildDocument(version: string) {
           requestParams: { path: idParam },
           responses: {
             "204": { description: "Deleted" },
+            "401": err("Unauthorized"),
+            "403": err("Scope required"),
+            "404": err("Not found"),
+          },
+        },
+      },
+      "/v1/webhooks/{id}/deliveries": {
+        get: {
+          summary: "List webhook deliveries (webhooks:manage, no payload)",
+          requestParams: {
+            path: idParam,
+            query: listWebhookDeliveriesQuerySchema,
+          },
+          responses: {
+            "200": ok("OK", listWebhookDeliveriesResponseSchema),
             "401": err("Unauthorized"),
             "403": err("Scope required"),
             "404": err("Not found"),

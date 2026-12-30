@@ -853,6 +853,114 @@ export function claimWebhookDelivery(
     .get();
 }
 
+/**
+ * Due deliveries for the drain loop: `pending` with next_attempt_at<=now,
+ * plus `claimed` rows whose lease has expired (reclaimable). Joins enabled
+ * webhooks ONLY — deliveries of disabled webhooks are retained untouched
+ * (wire.md: drain skips disabled, rows stay pending).
+ */
+export function listDueWebhookDeliveries(
+  db: DbOrTx,
+  now: number,
+  limit = 50,
+): WebhookDeliveryRow[] {
+  const rows = db
+    .select({ delivery: webhookDeliveries })
+    .from(webhookDeliveries)
+    .innerJoin(webhooks, eq(webhookDeliveries.webhookId, webhooks.id))
+    .where(
+      and(
+        eq(webhooks.enabled, 1),
+        or(
+          and(
+            eq(webhookDeliveries.status, "pending"),
+            lte(webhookDeliveries.nextAttemptAt, now),
+          ),
+          and(
+            eq(webhookDeliveries.status, "claimed"),
+            lte(webhookDeliveries.leaseExpiresAt, now),
+          ),
+        ),
+      ),
+    )
+    .orderBy(asc(webhookDeliveries.nextAttemptAt), asc(webhookDeliveries.id))
+    .limit(limit)
+    .all();
+  return rows.map((r) => r.delivery);
+}
+
+/**
+ * Reclaim an expired-lease claimed delivery: atomically transitions only a
+ * `claimed` row whose lease_expires_at<=now to a fresh lease, so a second
+ * reclaimer gets `undefined`.
+ */
+export function reclaimWebhookDelivery(
+  db: DbOrTx,
+  deliveryId: string,
+  leaseExpiresAt: number,
+  now: number = Date.now(),
+): WebhookDeliveryRow | undefined {
+  return db
+    .update(webhookDeliveries)
+    .set({ status: "claimed", leaseExpiresAt })
+    .where(
+      and(
+        eq(webhookDeliveries.id, deliveryId),
+        eq(webhookDeliveries.status, "claimed"),
+        lte(webhookDeliveries.leaseExpiresAt, now),
+      ),
+    )
+    .returning()
+    .get();
+}
+
+/** Write a delivery attempt outcome (status/attempts/last_status/schedule). */
+export function updateWebhookDeliveryOutcome(
+  db: DbOrTx,
+  deliveryId: string,
+  outcome: {
+    readonly status: WebhookDeliveryRow["status"];
+    readonly attempts: number;
+    readonly lastStatus: string | null;
+    readonly nextAttemptAt: number;
+    readonly leaseExpiresAt: number | null;
+  },
+): WebhookDeliveryRow | undefined {
+  return db
+    .update(webhookDeliveries)
+    .set({
+      status: outcome.status,
+      attempts: outcome.attempts,
+      lastStatus: outcome.lastStatus,
+      nextAttemptAt: outcome.nextAttemptAt,
+      leaseExpiresAt: outcome.leaseExpiresAt,
+    })
+    .where(eq(webhookDeliveries.id, deliveryId))
+    .returning()
+    .get();
+}
+
+/**
+ * Deliveries of one webhook, newest first. The account check rides the join:
+ * a webhook of another account yields no rows (callers map that to 404).
+ */
+export function listWebhookDeliveries(
+  db: DbOrTx,
+  accountId: string,
+  webhookId: string,
+  limit = 50,
+): WebhookDeliveryRow[] {
+  const rows = db
+    .select({ delivery: webhookDeliveries })
+    .from(webhookDeliveries)
+    .innerJoin(webhooks, eq(webhookDeliveries.webhookId, webhooks.id))
+    .where(and(eq(webhooks.id, webhookId), eq(webhooks.accountId, accountId)))
+    .orderBy(desc(webhookDeliveries.createdAt), desc(webhookDeliveries.id))
+    .limit(limit)
+    .all();
+  return rows.map((r) => r.delivery);
+}
+
 // ----------------------------------------------------------------- settings
 
 export function getSetting(db: DbOrTx, key: string): string | undefined {
