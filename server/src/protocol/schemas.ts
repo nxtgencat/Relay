@@ -360,6 +360,7 @@ export const createPairingResponseSchema = z
   .strictObject({
     pairing_id: z.string(),
     qr_payload: z.string(),
+    qr_svg: z.string(),
     expires_at: z.number().int(),
     sas_code: z.string(),
   })

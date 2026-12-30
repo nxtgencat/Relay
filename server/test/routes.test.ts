@@ -1447,7 +1447,13 @@ describe("openapi + docs", () => {
     const doc = await json<{
       paths: Record<string, Record<string, unknown>>;
     }>(res);
+    // Dashboard HTML/asset routes are intentionally undocumented (HTML
+    // pages, not API operations; see routes/dashboard.ts).
     const excluded = new Set([
+      "/",
+      "/login",
+      "/assets/app.js",
+      "/assets/style.css",
       "/docs",
       "/docs/scalar-standalone.js",
       "/openapi.json",

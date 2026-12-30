@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Relay</title>
+    <link rel="stylesheet" href="/assets/style.css" />
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <h1>Relay</h1>
+      <button id="logout-btn" type="button" hidden>Log out</button>
+    </header>
+    <div id="banner" class="banner" hidden>
+      <span id="banner-text"></span>
+      <button id="banner-dismiss" type="button">Dismiss</button>
+    </div>
+    <main>
+      <section id="login-view" hidden>
+        <h2>Log in</h2>
+        <form id="login-form">
+          <label for="login-password">Admin password</label>
+          <input
+            id="login-password"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            required
+          />
+          <button type="submit">Log in</button>
+        </form>
+        <p id="login-error" class="error" role="alert" hidden></p>
+      </section>
+      <section id="shell" hidden>
+        <nav class="tabs" aria-label="Dashboard">
+          <button type="button" data-tab="devices" class="tab active">
+            Devices
+          </button>
+          <button type="button" data-tab="send" class="tab">Send</button>
+          <button type="button" data-tab="messages" class="tab">
+            Messages
+          </button>
+          <button type="button" data-tab="keys" class="tab">API keys</button>
+          <button type="button" data-tab="webhooks" class="tab">
+            Webhooks
+          </button>
+        </nav>
+
+        <section id="tab-devices" class="tab-panel">
+          <div class="row">
+            <h2>Devices</h2>
+            <button id="pair-btn" type="button">Pair device</button>
+            <button id="devices-refresh" type="button">Refresh</button>
+          </div>
+          <div id="pair-panel" class="pair-panel" hidden>
+            <p>Scan this QR code with the Relay app:</p>
+            <img id="qr-img" alt="Pairing QR code" width="220" height="220" />
+            <p>SAS code: <code id="sas-code"></code></p>
+            <p id="pair-status"></p>
+            <button id="pair-cancel" type="button">Cancel</button>
+          </div>
+          <div id="device-list"></div>
+        </section>
+
+        <section id="tab-send" class="tab-panel" hidden>
+          <h2>Send SMS</h2>
+          <form id="send-form">
+            <label for="send-to">To</label>
+            <input id="send-to" name="to" type="text" required />
+            <label for="send-body">Body</label>
+            <textarea id="send-body" name="body" rows="4" required></textarea>
+            <label for="send-device">Device (optional)</label>
+            <select id="send-device" name="device_id">
+              <option value="">Any device</option>
+            </select>
+            <button type="submit">Send</button>
+          </form>
+          <p id="send-result" hidden></p>
+        </section>
+
+        <section id="tab-messages" class="tab-panel" hidden>
+          <div class="row">
+            <h2>Messages</h2>
+            <button id="messages-refresh" type="button">Refresh</button>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Id</th>
+                <th>To</th>
+                <th>State</th>
+                <th>Dir</th>
+                <th>Created</th>
+                <th>Body</th>
+              </tr>
+            </thead>
+            <tbody id="message-rows"></tbody>
+          </table>
+        </section>
+
+        <section id="tab-keys" class="tab-panel" hidden>
+          <h2>API keys</h2>
+          <form id="key-form">
+            <label for="key-name">Name</label>
+            <input id="key-name" name="name" type="text" required />
+            <fieldset>
+              <legend>Scopes</legend>
+              <div id="key-scopes"></div>
+            </fieldset>
+            <button type="submit">Create key</button>
+          </form>
+          <div id="key-list"></div>
+        </section>
+
+        <section id="tab-webhooks" class="tab-panel" hidden>
+          <h2>Webhooks</h2>
+          <form id="webhook-form">
+            <label for="webhook-url">URL</label>
+            <input id="webhook-url" name="url" type="url" required />
+            <fieldset>
+              <legend>Events</legend>
+              <div id="webhook-events"></div>
+            </fieldset>
+            <label for="webhook-secret">Secret (optional)</label>
+            <input id="webhook-secret" name="secret" type="text" />
+            <button type="submit">Create webhook</button>
+          </form>
+          <div id="webhook-list"></div>
+        </section>
+      </section>
+    </main>
+  </body>
+</html>

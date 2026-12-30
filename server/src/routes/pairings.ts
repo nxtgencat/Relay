@@ -60,6 +60,7 @@ export async function createPairingHandler(
     {
       pairing_id: created.pairingId,
       qr_payload: created.qrPayload,
+      qr_svg: created.qrSvg,
       expires_at: created.expiresAt,
       sas_code: created.sasCode,
     },

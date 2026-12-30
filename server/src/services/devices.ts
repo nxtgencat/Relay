@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { renderSVG } from "uqr";
 import { z } from "zod";
 
 import type { Db } from "../db/client.ts";
@@ -158,6 +159,8 @@ export async function bootstrapAccount(
 export interface CreatedPairing {
   readonly pairingId: string;
   readonly qrPayload: string;
+  /** SVG rendering of `qrPayload`, rendered at creation (secret is hash-only at rest, so it cannot be rebuilt later). */
+  readonly qrSvg: string;
   /** One-time pairing secret — returned once here, only its hash is stored. */
   readonly secretPlain: string;
   readonly sasCode: string;
@@ -190,11 +193,13 @@ export function createPairing(
     deviceId: null,
   });
   const server = encodeURIComponent(opts?.publicUrl ?? "");
+  const qrPayload =
+    `relay://pair?v=1&server=${server}` +
+    `&pairing_id=${pairingId}&secret=${secretPlain}`;
   return {
     pairingId,
-    qrPayload:
-      `relay://pair?v=1&server=${server}` +
-      `&pairing_id=${pairingId}&secret=${secretPlain}`,
+    qrPayload,
+    qrSvg: renderSVG(qrPayload),
     secretPlain,
     sasCode: computeSasCode(secretPlain, pairingId),
     expiresAt,
