@@ -2,7 +2,10 @@ package app.relay.sms.ui.navigation
 
 import android.content.Context
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -84,8 +87,17 @@ fun RelayNav(container: AppContainer, modifier: Modifier = Modifier) {
         value = if (hasCredential) RelayRoutes.HOME else RelayRoutes.PAIRING
     }
 
+    // MainActivity calls enableEdgeToEdge() (enforced at targetSdk 35+), and
+    // no screen uses a Scaffold/contentPadding, so apply window insets once
+    // here at the nav root: every destination (pairing/onboarding/home/
+    // health/settings/log) then clears the status/navigation bars and
+    // display cutouts, with no per-screen double-padding.
+    val rootModifier = modifier
+        .fillMaxSize()
+        .windowInsetsPadding(WindowInsets.safeDrawing)
+
     if (startRoute == null) {
-        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(modifier = rootModifier, contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.loading))
         }
         return
@@ -94,7 +106,7 @@ fun RelayNav(container: AppContainer, modifier: Modifier = Modifier) {
     NavHost(
         navController = navController,
         startDestination = startRoute!!,
-        modifier = modifier,
+        modifier = rootModifier,
     ) {
         composable(RelayRoutes.PAIRING) {
             val pairingVm: PairingViewModel = viewModel(factory = relayFactory {

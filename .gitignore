@@ -11,3 +11,4 @@ dist/
 relay-server-linux-*
 relay.env
 .env
+docs/screenshots/
