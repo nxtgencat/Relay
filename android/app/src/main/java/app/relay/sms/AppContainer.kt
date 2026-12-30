@@ -29,6 +29,9 @@ import app.relay.sms.telephony.SendHooks
 import app.relay.sms.telephony.SmsRadioGateway
 import app.relay.sms.telephony.SmsSender
 import app.relay.sms.telephony.SubscriptionResolver
+import app.relay.sms.update.UpdateChecker
+import app.relay.sms.update.UpdateCheckerProvider
+import app.relay.sms.update.isUpdateCheckStale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -120,6 +123,7 @@ class AppContainer(
     secretStoreOverride: SecretStore? = null,
     prefsStoreOverride: PrefsStore? = null,
     sendHooksOverride: SendHooks? = null,
+    updateCheckerOverride: UpdateChecker? = null,
 ) : ReceiverServices, SyncServicesHolder, SyncServices, GatewayStarter {
     private val appContext: Context = context.applicationContext
 
@@ -144,6 +148,14 @@ class AppContainer(
 
     /** Process-scope for the lazily-built WS client loop (M4 Task 3 drives start/stop). */
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /**
+     * Self-update checker (M6 Task 3), flavor-selected by
+     * [UpdateCheckerProvider] (direct = real PackageInstaller updater,
+     * fdroid = noop). `updateCheckerOverride` is a test seam only.
+     */
+    val updateChecker: UpdateChecker = updateCheckerOverride
+        ?: UpdateCheckerProvider.create(appContext, prefsStore, clock)
 
     /** This container is its own [SyncServices] (workers/service cast the application to the holder). */
     override val syncServices: SyncServices get() = this
@@ -181,6 +193,24 @@ class AppContainer(
             launch { prefsStore.serverUrl.collect { cachedServerUrl.value = it } }
             launch { prefsStore.credentialEnc.collect { cachedCredentialEnc.value = it } }
             launch { prefsStore.lanMode.collect { cachedLanMode.value = it } }
+        }
+        // Self-update auto-check (M6 Task 3, direct flavor only — provider
+        // disables it for fdroid): at most once per 24h, check only (never
+        // auto-downloads); failures are silent and still stamp the attempt
+        // via the direct updater's timestamp callback.
+        if (UpdateCheckerProvider.autoCheckEnabled) {
+            appScope.launch {
+                try {
+                    val lastCheck = prefsStore.lastUpdateCheckAt.first()
+                    if (isUpdateCheckStale(lastCheck, clock())) {
+                        updateChecker.checkNow()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Silent: a failed background check must never break startup.
+                }
+            }
         }
     }
 

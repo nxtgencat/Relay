@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Direct flavor only (M6 Task 3): self-update via PackageInstaller.
+         The F-Droid flavor must NOT carry this permission (ci.sh asserts
+         its absence from the fdroid merged manifest). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application>
+        <!-- PackageInstaller verdicts arrive here via the session's
+             PendingIntent; not exported (system-only delivery). -->
+        <receiver
+            android:name="app.relay.sms.update.InstallResultReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

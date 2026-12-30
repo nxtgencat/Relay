@@ -3,6 +3,8 @@ package app.relay.sms.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.relay.sms.data.prefs.PrefsStore
+import app.relay.sms.update.UpdateChecker
+import app.relay.sms.update.UpdateUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +22,8 @@ data class SettingsUiState(
     val disconnected: Boolean = false,
     /** LAN mode: permits plain http:// server URLs (trusted local network only). Default off. */
     val lanMode: Boolean = false,
+    /** Self-update state (mirrored from the container's [UpdateChecker]; Idle when unwired). */
+    val updateState: UpdateUiState = UpdateUiState.Idle,
 )
 
 /**
@@ -32,6 +36,7 @@ class SettingsViewModel(
     private val prefsStore: PrefsStore,
     private val onDisconnect: () -> Unit,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val updateChecker: UpdateChecker? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -51,6 +56,39 @@ class SettingsViewModel(
         }
         viewModelScope.launch {
             prefsStore.lanMode.collect { enabled -> _state.update { it.copy(lanMode = enabled) } }
+        }
+        updateChecker?.let { checker ->
+            viewModelScope.launch {
+                checker.state.collect { update -> _state.update { it.copy(updateState = update) } }
+            }
+        }
+    }
+
+    /** Manual self-update check (Settings row); the checker owns every state transition. */
+    fun checkForUpdates() {
+        val checker = updateChecker ?: return
+        viewModelScope.launch(dispatcher) {
+            try {
+                checker.checkNow()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The checker surfaces failures as Failed states; never crash from here.
+            }
+        }
+    }
+
+    /** Download + install the previously announced update (permission-gated inside the checker). */
+    fun downloadAndInstall() {
+        val checker = updateChecker ?: return
+        viewModelScope.launch(dispatcher) {
+            try {
+                checker.downloadAndInstall()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The checker surfaces failures as Failed states; never crash from here.
+            }
         }
     }
 

@@ -1,7 +1,16 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
+
+// Self-update feed URL (direct flavor only, M6 Task 3): -Prelay.feedUrl,
+// default "" (updater disabled, Settings row hidden). Escaped for the
+// generated BuildConfig string literal.
+val relayFeedUrl: String =
+    ((project.findProperty("relay.feedUrl") as String?) ?: "")
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
 
 // Release signing (M6 Task 2, ADR-007): env-driven only. The release
 // signing config is created ONLY when all four RELAY_KEYSTORE_* vars are
@@ -46,6 +55,7 @@ android {
     productFlavors {
         create("direct") {
             dimension = "channel"
+            buildConfigField("String", "FEED_URL", "\"$relayFeedUrl\"")
         }
         create("fdroid") {
             dimension = "channel"
@@ -89,6 +99,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

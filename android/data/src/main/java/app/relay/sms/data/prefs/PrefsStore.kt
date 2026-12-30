@@ -38,6 +38,9 @@ class PrefsStore(private val dataStore: DataStore<Preferences>) {
      */
     val lanMode: Flow<Boolean> = dataStore.data.map { it[KEY_LAN_MODE] ?: false }
 
+    /** Epoch-ms of the last self-update feed check attempt (direct flavor auto-check, M6 Task 3). */
+    val lastUpdateCheckAt: Flow<Long?> = dataStore.data.map { it[KEY_LAST_UPDATE_CHECK_AT] }
+
     suspend fun setServerUrl(value: String?) {
         dataStore.edit { prefs -> if (value == null) prefs.remove(KEY_SERVER_URL) else prefs[KEY_SERVER_URL] = value }
     }
@@ -58,11 +61,16 @@ class PrefsStore(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { prefs -> prefs[KEY_LAN_MODE] = value }
     }
 
+    suspend fun setLastUpdateCheckAt(value: Long?) {
+        dataStore.edit { prefs -> if (value == null) prefs.remove(KEY_LAST_UPDATE_CHECK_AT) else prefs[KEY_LAST_UPDATE_CHECK_AT] = value }
+    }
+
     companion object {
         val KEY_SERVER_URL: Preferences.Key<String> = stringPreferencesKey("server_url")
         val KEY_DEVICE_ID: Preferences.Key<String> = stringPreferencesKey("device_id")
         val KEY_CREDENTIAL_ENC: Preferences.Key<String> = stringPreferencesKey("credential_enc")
         val KEY_LAST_HEARTBEAT_AT: Preferences.Key<Long> = longPreferencesKey("last_heartbeat_at")
         val KEY_LAN_MODE: Preferences.Key<Boolean> = booleanPreferencesKey("lan_mode")
+        val KEY_LAST_UPDATE_CHECK_AT: Preferences.Key<Long> = longPreferencesKey("last_update_check_at")
     }
 }

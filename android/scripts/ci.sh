@@ -34,7 +34,35 @@ fi
 echo "    clean (only LegacySmsFactory.kt)"
 
 echo "==> Unit tests + lint + flavor assembles (debug + release; R8 breaks must fail CI, M6 Task 2)"
-./gradlew --console=plain testDebugUnitTest lint assembleDirectDebug assembleFdroidDebug :app:assembleDirectRelease :app:assembleFdroidRelease
+./gradlew --console=plain testDebugUnitTest :app:testDirectDebugUnitTest :app:testFdroidDebugUnitTest lint assembleDirectDebug assembleFdroidDebug :app:assembleDirectRelease :app:assembleFdroidRelease
+
+echo "==> Self-update permission gate (M6 Task 3): REQUEST_INSTALL_PACKAGES in direct merged manifests only, never fdroid"
+for variant in directDebug directRelease; do
+    merged="$(find "app/build/intermediates/merged_manifests/$variant" -name AndroidManifest.xml | head -1)"
+    if [ -z "$merged" ] || [ ! -f "$merged" ]; then
+        echo "MANIFEST GATE FAILED: merged manifest not found for $variant"
+        exit 1
+    fi
+    if ! grep -q 'android.permission.REQUEST_INSTALL_PACKAGES' "$merged"; then
+        echo "MANIFEST GATE FAILED: $variant merged manifest lacks REQUEST_INSTALL_PACKAGES:"
+        cat "$merged"
+        exit 1
+    fi
+    echo "    $variant: REQUEST_INSTALL_PACKAGES present"
+done
+for variant in fdroidDebug fdroidRelease; do
+    merged="$(find "app/build/intermediates/merged_manifests/$variant" -name AndroidManifest.xml | head -1)"
+    if [ -z "$merged" ] || [ ! -f "$merged" ]; then
+        echo "MANIFEST GATE FAILED: merged manifest not found for $variant"
+        exit 1
+    fi
+    if grep -q 'android.permission.REQUEST_INSTALL_PACKAGES' "$merged"; then
+        echo "MANIFEST GATE FAILED: $variant merged manifest must NOT contain REQUEST_INSTALL_PACKAGES:"
+        grep -n 'REQUEST_INSTALL_PACKAGES' "$merged" || true
+        exit 1
+    fi
+    echo "    $variant: REQUEST_INSTALL_PACKAGES absent"
+done
 
 echo "==> GMS gate: no com.google.mlkit / com.google.android.gms / firebase in either flavor"
 for flavor in direct fdroid; do

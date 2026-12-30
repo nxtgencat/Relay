@@ -139,6 +139,25 @@
     <string name="settings_lan_confirm_title">Allow plain http://?</string>
     <string name="settings_lan_confirm_message">LAN mode lets Relay connect to http:// servers on this network without encryption. Anyone on the same network could read or alter traffic, including pairing secrets and message contents. Only enable this on a network you fully trust.</string>
     <string name="settings_lan_confirm">Enable LAN mode</string>
+    <string name="settings_update_title">App updates</string>
+    <string name="settings_update_check_button">Check for updates</string>
+    <string name="settings_update_download_install_button">Download and install</string>
+    <string name="settings_update_open_install_settings_button">Allow installs</string>
+    <string name="settings_update_checking">Checking for updates…</string>
+    <string name="settings_update_up_to_date">You\'re up to date.</string>
+    <string name="settings_update_available">Update available: version %1$s</string>
+    <string name="settings_update_downloading">Downloading update… %1$d%%</string>
+    <string name="settings_update_ready">Update downloaded and verified.</string>
+    <string name="settings_update_installing">Installing update…</string>
+    <string name="settings_update_needs_permission">Relay needs permission to install updates. Allow it, then tap Download and install again.</string>
+    <string name="settings_update_fdroid">Updates via F-Droid</string>
+    <string name="settings_update_error_network">Couldn\'t check for updates. Check your connection and try again.</string>
+    <string name="settings_update_error_feed_invalid">The update feed was invalid.</string>
+    <string name="settings_update_error_url_not_allowed">The update download link was not allowed.</string>
+    <string name="settings_update_error_too_large">The update is too large.</string>
+    <string name="settings_update_error_checksum">The downloaded update failed its checksum check.</string>
+    <string name="settings_update_error_size">The downloaded update had the wrong size.</string>
+    <string name="settings_update_error_installer">The installer couldn\'t install the update.</string>
 
     <!-- Log -->
     <string name="log_title">Message log</string>

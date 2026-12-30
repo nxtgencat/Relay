@@ -202,6 +202,7 @@ fun RelayNav(container: AppContainer, modifier: Modifier = Modifier) {
             val settingsVm: SettingsViewModel = viewModel(factory = relayFactory {
                 SettingsViewModel(
                     prefsStore = container.prefsStore,
+                    updateChecker = container.updateChecker,
                     onDisconnect = {
                         WorkScheduler.cancelAll(appContext)
                         container.stopGateway()

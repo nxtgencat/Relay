@@ -2,7 +2,11 @@ package app.relay.sms.ui
 
 import app.relay.sms.data.prefs.PrefsStore
 import app.relay.sms.ui.settings.SettingsViewModel
+import app.relay.sms.update.UpdateChecker
+import app.relay.sms.update.UpdateUiState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -20,10 +24,28 @@ class SettingsViewModelTest {
     private lateinit var prefs: PrefsStore
     private var disconnectEffects = 0
 
-    private fun vm() = SettingsViewModel(
+    private class FakeUpdateChecker : UpdateChecker {
+        private val _state = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+        override val state: StateFlow<UpdateUiState> = _state
+        var checkCalls = 0
+        var downloadCalls = 0
+
+        override suspend fun checkNow() {
+            checkCalls++
+            _state.value = UpdateUiState.UpdateAvailable("0.2.0", 2L)
+        }
+
+        override suspend fun downloadAndInstall() {
+            downloadCalls++
+            _state.value = UpdateUiState.Installing
+        }
+    }
+
+    private fun vm(updateChecker: UpdateChecker? = null) = SettingsViewModel(
         prefsStore = prefs,
         onDisconnect = { disconnectEffects++ },
         dispatcher = UnconfinedTestDispatcher(),
+        updateChecker = updateChecker,
     )
 
     @Before
@@ -66,6 +88,21 @@ class SettingsViewModelTest {
         vm.setLanMode(false)
         assertFalse(prefs.lanMode.first())
         assertFalse(vm.state.value.lanMode)
+    }
+
+    @Test
+    fun updateState_delegatesCheckAndDownloadToChecker() = runBlocking {
+        val checker = FakeUpdateChecker()
+        val vm = vm(updateChecker = checker)
+        assertEquals(UpdateUiState.Idle, vm.state.value.updateState)
+
+        vm.checkForUpdates()
+        assertEquals(1, checker.checkCalls)
+        assertEquals(UpdateUiState.UpdateAvailable("0.2.0", 2L), vm.state.value.updateState)
+
+        vm.downloadAndInstall()
+        assertEquals(1, checker.downloadCalls)
+        assertEquals(UpdateUiState.Installing, vm.state.value.updateState)
     }
 
     @Test

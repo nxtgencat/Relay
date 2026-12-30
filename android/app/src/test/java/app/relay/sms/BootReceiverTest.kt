@@ -91,6 +91,11 @@ class BootReceiverTest {
         receiver.starterProvider = { FakeStarter(IllegalStateException("refused")) }
         receiver.expeditedEnqueuer = { _, _ -> }
         receiver.notificationsGrantedProvider = { true }
+        // postReconnectNotification also re-checks the real runtime grant
+        // (revocable at targetSdk 33+), so grant it in the Robolectric
+        // shadow too — faking only the provider is not enough.
+        Shadows.shadowOf(context.applicationContext as android.app.Application)
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
 
         receiver.handleBoot(context)
 
