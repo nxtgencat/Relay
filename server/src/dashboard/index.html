@@ -3,142 +3,1670 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Relay</title>
-    <link rel="stylesheet" href="/assets/style.css" />
-    <script src="/assets/app.js" defer></script>
+    <meta name="referrer" content="no-referrer" />
+    <title>Relay · SMS gateway</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        --ink: #202227;
+        --sub: #61666f;
+        --line: #e1e2e5;
+        --accent: #c23c08;
+        --wash: #fff1e8;
+        --red: #ac2430;
+        --mono: ui-monospace,'SFMono-Regular',Consolas,monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        margin: 0;
+        background: #f7f8f9;
+        color: var(--ink);
+        font:
+          15px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Arial,
+          sans-serif;
+        overflow-wrap: anywhere;
+      }
+      button,
+      input,
+      textarea,
+      select {
+        font: inherit;
+        color: inherit;
+        min-width: 0;
+      }
+      button,
+      summary,
+      select,
+      input[type="checkbox"] {
+        cursor: pointer;
+      }
+      button,
+      .row,
+      .brand,
+      nav,
+      .actions,
+      .badge,
+      .symbol {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      button {
+        justify-content: center;
+        background: white;
+        border: 1px solid #d8dade;
+        box-shadow: 0 1px 2px #1821310c;
+        padding: 0 15px;
+        min-height: 40px;
+        border-radius: 9px;
+        font-size: 14px;
+        font-weight: 600;
+        transition:
+          background 0.16s,
+          border-color 0.16s,
+          transform 0.16s;
+      }
+      button:hover {
+        background: #f3f4f6;
+        border-color: #bec2c8;
+      }
+      button:active {
+        transform: translateY(1px);
+      }
+      button:disabled {
+        opacity: 0.65;
+        cursor: wait;
+      }
+      :focus-visible,
+      time:focus-visible {
+        outline: 3px solid #3376cb;
+        outline-offset: 3px;
+      }
+      svg {
+        display: block;
+        flex: none;
+      }
+      .primary {
+        background: linear-gradient(#cd4309, #bd3704);
+        border-color: #bc3705;
+        box-shadow:
+          inset 0 1px #ffffff36,
+          0 2px 3px #95300017;
+        color: white;
+      }
+      .primary:hover {
+        background: #ae3303;
+      }
+      .ghost,
+      nav button {
+        background: none;
+        border-color: transparent;
+        box-shadow: none;
+        color: var(--sub);
+      }
+      .danger,
+      .error {
+        color: var(--red);
+      }
+      .danger:hover {
+        background: #fff0ef;
+        border-color: #efbfbe;
+      }
+      .solid {
+        background: var(--red);
+        color: white;
+        border-color: var(--red);
+      }
+      .solid:hover {
+        background: #8f1922;
+      }
+      .wrap {
+        width: min(1140px, 92%);
+        margin: auto;
+      }
+      header {
+        background: white;
+        border-bottom: 1px solid var(--line);
+      }
+      header .wrap,
+      .between,
+      .heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .brand {
+        font-size: 25px;
+        font-weight: 750;
+        letter-spacing: -1.2px;
+        gap: 7px;
+      }
+      .brand small {
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0;
+        border-left: 1px solid var(--line);
+        padding-left: 13px;
+        margin-left: 7px;
+      }
+      nav {
+        gap: 4px;
+      }
+      nav button {
+        height: 74px;
+        position: relative;
+        padding: 0 14px;
+        border-radius: 0;
+        border: 0;
+        font-weight: 500;
+      }
+      nav button:hover {
+        background: #fafafa;
+      }
+      nav button[aria-current] {
+        color: var(--accent);
+        font-weight: 600;
+      }
+      nav button[aria-current]:after {
+        content: "";
+        position: absolute;
+        bottom: -1px;
+        height: 3px;
+        background: #f25919;
+        inset-inline: 8px;
+        border-radius: 4px 4px 0 0;
+      }
+      nav button:focus-visible {
+        outline-offset: -4px;
+      }
+      main {
+        padding: 48px 0 80px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1,
+      h2 {
+        line-height: 1.22;
+        letter-spacing: -0.04em;
+      }
+      h1 {
+        font-size: 34px;
+      }
+      h2 {
+        font-size: 21px;
+      }
+      p,
+      small,
+      .muted {
+        color: var(--sub);
+      }
+      p {
+        margin-top: 6px;
+      }
+      small {
+        font-size: 13px;
+      }
+      .heading {
+        margin-bottom: 28px;
+      }
+      .actions {
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .panel,
+      dialog {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 15px;
+        box-shadow:
+          0 2px 5px #20283405,
+          0 1px 1px #20283405;
+      }
+      .panel {
+        overflow: clip;
+      }
+      .pad {
+        padding: 26px;
+      }
+      .stack {
+        display: grid;
+        gap: 20px;
+        grid-template-columns: minmax(0, 1fr);
+      }
+      label,
+      legend {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      label {
+        display: block;
+      }
+      input:not([type="checkbox"]),
+      select,
+      textarea {
+        display: block;
+        width: 100%;
+        border: 1px solid #ced1d7;
+        border-radius: 8px;
+        box-shadow: 0 1px 2px #18213108;
+        padding: 11px 12px;
+        margin-top: 7px;
+        background: white;
+        font-weight: 400;
+        font-size: 16px;
+      }
+      textarea {
+        resize: vertical;
+        min-height: 125px;
+      }
+      fieldset {
+        border: 0;
+        padding: 0;
+        min-width: 0;
+        margin: 0;
+      }
+      legend {
+        padding: 0;
+        margin-bottom: 9px;
+      }
+      .choice {
+        display: flex;
+        gap: 11px;
+        align-items: center;
+        font-weight: 400;
+        padding: 9px 6px;
+        cursor: pointer;
+        border-radius: 7px;
+      }
+      .choice:hover {
+        background: #f6f7f8;
+      }
+      .choice small {
+        display: block;
+      }
+      input[type="checkbox"] {
+        width: 17px;
+        height: 17px;
+        accent-color: var(--accent);
+        margin: 0;
+        flex: none;
+      }
+      .choices {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(195px, 100%), 1fr));
+      }
+      code,
+      .mono {
+        font: 13px/1.55 var(--mono);
+      }
+      table {
+        border-spacing: 0;
+        width: 100%;
+        table-layout: fixed;
+        text-align: left;
+        font-size: 14px;
+      }
+      th {
+        background: #fafafb;
+        color: var(--sub);
+        font-size: 12px;
+        font-weight: 600;
+        padding: 14px 18px;
+      }
+      td {
+        padding: 19px 18px;
+        border-top: 1px solid #ebeced;
+      }
+      td:first-child,
+      th:first-child {
+        padding-left: 24px;
+      }
+      td:last-child,
+      th:last-child {
+        padding-right: 24px;
+      }
+      tbody tr:hover {
+        background: #fcfcfd;
+      }
+      td button {
+        min-height: 35px;
+        padding: 0 11px;
+        font-size: 13px;
+      }
+      .symbol {
+        flex: none;
+        justify-content: center;
+        width: 42px;
+        height: 46px;
+        background: #f6f7f9;
+        border: 1px solid #e6e7eb;
+        border-radius: 11px;
+        color: #525964;
+      }
+      .row > div {
+        min-width: 0;
+      }
+      .device {
+        gap: 14px;
+      }
+      .device strong {
+        font-size: 15px;
+      }
+      .device small {
+        display: block;
+        margin-top: 2px;
+      }
+      .badge,
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        vertical-align: middle;
+        border-radius: 30px;
+        background: #f0f1f3;
+        color: #535962;
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        gap: 6px;
+        max-width: 100%;
+      }
+      .badge:before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+        flex: none;
+      }
+      .ok {
+        background: #e6f7ee;
+        color: #107348;
+      }
+      .bad {
+        background: #fff0ee;
+        color: var(--red);
+      }
+      .wait {
+        background: #fff4d9;
+        color: #885309;
+      }
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      .chip {
+        font: 12px/1.5 var(--mono);
+        border-radius: 5px;
+        padding: 3px 7px;
+      }
+      section:has(.empty h2) .heading .primary {
+        display: none;
+      }
+      .empty {
+        text-align: center;
+        padding: 65px 22px 76px;
+      }
+      .empty > svg {
+        margin: 0 auto 20px;
+        color: var(--accent);
+      }
+      .empty p {
+        max-width: 385px;
+        margin: 8px auto 0;
+        font-size: 14px;
+      }
+      .empty button {
+        margin: 22px auto 0;
+      }
+      .notice {
+        padding: 12px 15px;
+        border-radius: 10px;
+        margin-bottom: 18px;
+        font-size: 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .notice button {
+        color: inherit;
+        min-height: 32px;
+        padding: 5px;
+        background: transparent;
+        box-shadow: none;
+        border: 1px solid currentColor;
+      }
+      .notice button:hover {
+        background: #ffffff80;
+      }
+      .feedback {
+        margin: 15px 0 0;
+      }
+      .center {
+        display: grid;
+        place-items: center;
+        grid-template-columns: minmax(0, 1fr);
+        min-height: 100dvh;
+        padding: 18px;
+        background: radial-gradient(#dbdde2 0.8px, transparent 1px) center/17px
+          17px;
+      }
+      .login {
+        min-width: 0;
+        width: min(420px, 100%);
+        padding: 32px;
+        box-shadow: 0 12px 48px #2126330d;
+      }
+      .login h1 {
+        font-size: 27px;
+      }
+      .login .brand {
+        margin-bottom: 12px;
+      }
+      dialog {
+        width: min(500px, 94%);
+        padding: 26px;
+        max-height: 92dvh;
+        color: inherit;
+        box-shadow: 0 24px 80px #10152533;
+      }
+      dialog::backdrop {
+        background: #17192265;
+        backdrop-filter: blur(3px);
+      }
+      body:has(dialog[open]) {
+        overflow: hidden;
+      }
+      .end {
+        justify-content: flex-end;
+      }
+      td summary {
+        list-style: none;
+        text-decoration: underline dotted #989da5;
+        text-underline-offset: 4px;
+        width: fit-content;
+      }
+      td summary::-webkit-details-marker {
+        display: none;
+      }
+      summary {
+        font-weight: 600;
+        font-size: 14px;
+        padding: 8px 0;
+      }
+      details[open] > summary {
+        margin-bottom: 8px;
+      }
+      .qr {
+        display: block;
+        background: white;
+        max-width: 100%;
+        width: 212px;
+        height: 212px;
+        object-fit: contain;
+        margin: auto;
+      }
+      .sas {
+        font: 700 35px var(--mono);
+        letter-spacing: 0.15em;
+        color: var(--accent);
+        margin: 6px auto;
+      }
+      .verify {
+        text-align: center;
+        padding: 14px;
+        background: var(--wash);
+        border-radius: 10px;
+        font-size: 14px;
+      }
+      .verify p {
+        margin: 0;
+        color: inherit;
+      }
+      .secret {
+        border: 1px solid #f3ceae;
+        background: #fff7ee;
+        padding: 16px;
+        border-radius: 10px;
+      }
+      .secret textarea {
+        font-family: var(--mono);
+        font-size: 14px;
+      }
+      .hook {
+        padding: 22px 25px;
+      }
+      .hook + .hook {
+        border-top: 1px solid var(--line);
+      }
+      .hook .between {
+        align-items: flex-start;
+      }
+      .hook .actions {
+        flex: none;
+      }
+      .hook .tags {
+        margin: 14px 0;
+      }
+      .hook details {
+        border-top: 1px solid #eee;
+        padding-top: 7px;
+      }
+      .switch {
+        border: 0;
+        box-shadow: none;
+        font-weight: 500;
+      }
+      .switch:before {
+        content: "";
+        width: 32px;
+        height: 20px;
+        background: radial-gradient(
+            circle at 10px 50%,
+            white 6px,
+            transparent 7px
+          )
+          #747981;
+        border-radius: 20px;
+      }
+      .switch[aria-checked="true"]:before {
+        background: radial-gradient(
+            circle at 22px 50%,
+            white 6px,
+            transparent 7px
+          )
+          #18845a;
+      }
+      .spin svg {
+        animation: rotate 1s linear infinite;
+      }
+      @keyframes rotate {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (max-width: 1050px) {
+        .brand small {
+          display: none;
+        }
+        nav button {
+          padding: 0 9px;
+        }
+        td,
+        th {
+          padding-inline: 10px;
+        }
+      }
+      @media (max-width: 880px) {
+        header .wrap {
+          flex-wrap: wrap;
+          padding-top: 13px;
+          gap: 5px;
+        }
+        nav {
+          order: 3;
+          width: 100%;
+          justify-content: space-between;
+        }
+        nav button {
+          height: 60px;
+        }
+        main {
+          padding-top: 30px;
+        }
+        .heading,
+        .hook .between {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+        table,
+        tbody,
+        tr,
+        td {
+          display: block;
+          width: 100%;
+        }
+        thead {
+          position: absolute;
+          clip-path: inset(50%);
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+        }
+        tr {
+          padding: 14px 18px;
+        }
+        tr + tr {
+          border-top: 1px solid var(--line);
+        }
+        td,
+        td:first-child,
+        td:last-child {
+          border: 0;
+          padding: 6px 0;
+          display: grid;
+          grid-template-columns: 26% minmax(0, 1fr);
+          align-items: center;
+          gap: 10px;
+        }
+        td:before {
+          content: attr(data-label);
+          color: var(--sub);
+          font-size: 12px;
+        }
+        td > div {
+          min-width: 0;
+        }
+      }
+      @media (max-width: 600px) {
+        nav {
+          gap: 0;
+        }
+        nav button {
+          flex-direction: column;
+          font-size: 11.5px;
+          padding: 0 2px;
+          gap: 4px;
+          height: 68px;
+        }
+        nav button[aria-current]:after {
+          inset-inline: 0;
+        }
+        h1 {
+          font-size: 29px;
+        }
+        .heading {
+          margin-bottom: 20px;
+        }
+        p {
+          font-size: 14px;
+        }
+        .pad,
+        .hook,
+        dialog,
+        .login {
+          padding: 19px;
+        }
+        button {
+          padding: 0 12px;
+        }
+        .empty {
+          padding: 38px 16px 46px;
+        }
+        .device {
+          gap: 8px;
+        }
+        .symbol {
+          width: 33px;
+          height: 38px;
+        }
+        .hook tr {
+          padding-inline: 0;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
   </head>
   <body>
-    <header class="topbar">
-      <h1>Relay</h1>
-      <button id="logout-btn" type="button" hidden>Log out</button>
-    </header>
-    <div id="banner" class="banner" hidden>
-      <span id="banner-text"></span>
-      <button id="banner-dismiss" type="button">Dismiss</button>
-    </div>
-    <main>
-      <section id="login-view" hidden>
-        <h2>Log in</h2>
-        <form id="login-form">
-          <label for="login-password">Admin password</label>
-          <input
-            id="login-password"
-            name="password"
-            type="password"
-            autocomplete="current-password"
-            required
-          />
-          <button type="submit">Log in</button>
-        </form>
-        <p id="login-error" class="error" role="alert" hidden></p>
-      </section>
-      <section id="shell" hidden>
-        <nav class="tabs" aria-label="Dashboard">
-          <button type="button" data-tab="devices" class="tab active">
-            Devices
-          </button>
-          <button type="button" data-tab="send" class="tab">Send</button>
-          <button type="button" data-tab="messages" class="tab">
-            Messages
-          </button>
-          <button type="button" data-tab="keys" class="tab">API keys</button>
-          <button type="button" data-tab="webhooks" class="tab">
-            Webhooks
-          </button>
-        </nav>
-
-        <section id="tab-devices" class="tab-panel">
-          <div class="row">
-            <h2>Devices</h2>
-            <button id="pair-btn" type="button">Pair device</button>
-            <button id="devices-refresh" type="button">Refresh</button>
-          </div>
-          <div id="pair-panel" class="pair-panel" hidden>
-            <p>Scan this QR code with the Relay app:</p>
-            <img id="qr-img" alt="Pairing QR code" width="220" height="220" />
-            <p>SAS code: <code id="sas-code"></code></p>
-            <details id="pair-manual">
-              <summary>Advanced / manual entry</summary>
-              <p>
-                Paste these into the app's “Paste pairing details” fields if
-                scanning fails: Server URL
-                <code id="pair-manual-server"></code>, Pairing ID
-                <code id="pair-manual-id"></code>, Pairing secret
-                <code id="pair-manual-secret"></code>
-              </p>
-            </details>
-            <p id="pair-status"></p>
-            <button id="pair-cancel" type="button">Cancel</button>
-          </div>
-          <div id="device-list"></div>
-        </section>
-
-        <section id="tab-send" class="tab-panel" hidden>
-          <h2>Send SMS</h2>
-          <form id="send-form">
-            <label for="send-to">To</label>
-            <input id="send-to" name="to" type="text" required />
-            <label for="send-body">Body</label>
-            <textarea id="send-body" name="body" rows="4" required></textarea>
-            <label for="send-device">Device (optional)</label>
-            <select id="send-device" name="device_id">
-              <option value="">Any device</option>
-            </select>
-            <button type="submit">Send</button>
-          </form>
-          <p id="send-result" hidden></p>
-        </section>
-
-        <section id="tab-messages" class="tab-panel" hidden>
-          <div class="row">
-            <h2>Messages</h2>
-            <button id="messages-refresh" type="button">Refresh</button>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th>Id</th>
-                <th>To</th>
-                <th>State</th>
-                <th>Dir</th>
-                <th>Created</th>
-                <th>Body</th>
-              </tr>
-            </thead>
-            <tbody id="message-rows"></tbody>
-          </table>
-        </section>
-
-        <section id="tab-keys" class="tab-panel" hidden>
-          <h2>API keys</h2>
-          <form id="key-form">
-            <label for="key-name">Name</label>
-            <input id="key-name" name="name" type="text" required />
-            <fieldset>
-              <legend>Scopes</legend>
-              <div id="key-scopes"></div>
-            </fieldset>
-            <button type="submit">Create key</button>
-          </form>
-          <div id="key-list"></div>
-        </section>
-
-        <section id="tab-webhooks" class="tab-panel" hidden>
-          <h2>Webhooks</h2>
-          <form id="webhook-form">
-            <label for="webhook-url">URL</label>
-            <input id="webhook-url" name="url" type="url" required />
-            <fieldset>
-              <legend>Events</legend>
-              <div id="webhook-events"></div>
-            </fieldset>
-            <label for="webhook-secret">Secret (optional)</label>
-            <input id="webhook-secret" name="secret" type="text" />
-            <button type="submit">Create webhook</button>
-          </form>
-          <div id="webhook-list"></div>
-        </section>
-      </section>
-    </main>
+    <div id="root"></div>
+    <dialog id="modal" aria-labelledby="dialogTitle"></dialog>
+    <script>
+      "use strict";
+      // Presentation helpers. Only escaped API text enters HTML templates.
+      const $ = (q, node = document) => node.querySelector(q),
+        root = $("#root"),
+        modal = $("#modal");
+      const esc = (v) =>
+        String(v ?? "").replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      const paths = {
+        devices:
+          "M8 2h8a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3ZM10 18.5h4",
+        send: "M21 3 3 10l7 3 4 8 7-18ZM10 13 21 3",
+        messages:
+          "M5 18a3 3 0 0 1-2-3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-7l-6 4ZM8 9h8m-8 4h5",
+        keys: "M9 10a6 6 0 1 1 5 5l-2 2H9v3H3v-4l6-6ZM16 7h.2",
+        hooks:
+          "M12 8a3 3 0 1 0-3-3q0 2 2 3l-5 9m-2-3a4 4 0 1 0 6 3h8m-2 3a4 4 0 1 0 0-6l-3-5",
+        logout: "M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5m6-14 5 5-5 5M9 12h12",
+        refresh:
+          "M20 10a8 8 0 0 0-14-3L4 10m0-6v6h6m-6 4a8 8 0 0 0 14 3l2-3m0 6v-6h-6",
+        plus: "M5 12h14M12 5v14",
+        close: "M6 6l12 12M18 6 6 18",
+        copy: "M9 9h12v12H9zM15 6V3H3v12h3",
+        out: "M5 19 19 5M6 5h13v13",
+        in: "M19 5 5 19M5 6v13h13",
+      };
+      function icon(k, size = 18) {
+        return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[k]}"/></svg>`;
+      }
+      const brand = `<div class="brand"><svg aria-hidden="true" width="35" height="32" viewBox="0 0 36 32" fill="#ef5012"><path d="M0 27 10 5h8L8 27zm11 0L21 5h8L19 27zm11 0 6-13h8l-6 13z"/></svg>Relay<small>SMS gateway</small></div>`;
+      const phoneArt = `<svg aria-hidden="true" width="230" height="148" viewBox="0 0 230 148">
+<defs><pattern id="dot" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#d1d4dc"/></pattern></defs>
+<rect x="10" y="20" width="210" height="110" rx="55" fill="url(#dot)"/>
+<ellipse cx="115" cy="130" rx="58" ry="8" fill="#eceef1"/>
+<g transform="rotate(-10 110 78)" stroke="#313640" stroke-width="2">
+<rect x="80" y="20" width="62" height="110" rx="12" fill="#32363f"/>
+<rect x="84" y="18" width="61" height="109" rx="11" fill="white"/>
+<rect x="89" y="23" width="51" height="99" rx="7" stroke="#e3e5e8" fill="#f7f8fa"/>
+<path d="M107 27h15m-16 89h17" stroke-linecap="round"/>
+</g><g transform="rotate(7 150 65)" stroke-linejoin="round"><path d="M132 45h35q8 0 8 8v20q0 8-8 8h-19l-12 9v-9h-4q-8 0-8-8V53q0-8 8-8Z" fill="#ff641e" stroke="#d84304" stroke-width="1.6"/><path d="M136 59h26m-26 9h16" stroke="white" stroke-width="3" stroke-linecap="round"/></g>
+<path d="M61 65q-7 10 1 19M53 59q-12 16 1 31M173 26v10m-5-5h10" fill="none" stroke="#f75c19" stroke-width="2.5" stroke-linecap="round"/></svg>`;
+      const sections = {
+        devices: [
+          "Devices",
+          "Manage the Android phones connected to your gateway.",
+          "Pair device",
+        ],
+        send: ["Send", "Send a text message through your gateway."],
+        messages: [
+          "Messages",
+          "The latest 50 messages, refreshed every 10 seconds.",
+        ],
+        keys: [
+          "API keys",
+          "Control which actions applications can perform.",
+          "Create API key",
+        ],
+        hooks: [
+          "Webhooks",
+          "Send gateway events to your endpoints.",
+          "Create webhook",
+        ],
+      };
+      const urls = {
+        devices: "/v1/devices",
+        messages: "/v1/messages?limit=50",
+        keys: "/v1/api-keys",
+        hooks: "/v1/webhooks",
+      };
+      const button = (id, label, k, cls = "") =>
+        `<button type="button" id="${id}" class="${cls}">${k ? icon(k) : ""}${label}</button>`;
+      const busy = (b, label) => {
+        let old = b.innerHTML;
+        b.disabled = true;
+        b.textContent = label;
+        return () => {
+          b.disabled = false;
+          b.innerHTML = old;
+        };
+      };
+      function notice(node, msg, bad = true) {
+        node.innerHTML = msg
+          ? `<div role="${bad ? "alert" : "status"}" class="notice ${bad ? "bad" : "ok"}"><span>${esc(msg)}</span><button type="button" aria-label="Dismiss notification">${icon("close", 16)}</button></div>`
+          : "";
+        if (msg) $("button", node).onclick = () => node.replaceChildren();
+      }
+      function banner(msg, bad = false) {
+        notice($("#banner"), msg, bad);
+        if (msg && $("#banner").getBoundingClientRect().bottom < 0)
+          window.scrollTo(0, 0);
+      }
+      const date = (v, only = false) =>
+        v == null
+          ? "—"
+          : only
+            ? new Date(v).toLocaleDateString(undefined, {
+                year: "numeric",
+                month: "short",
+                day: "numeric",
+              })
+            : new Date(v).toLocaleString();
+      function relative(v) {
+        if (v == null) return "Never";
+        const s = Math.max(0, (Date.now() - v) / 1000);
+        return s < 60
+          ? "Just now"
+          : s < 3600
+            ? Math.floor(s / 60) + "m ago"
+            : s < 86400
+              ? Math.floor(s / 3600) + "h ago"
+              : Math.floor(s / 86400) + "d ago";
+      }
+      const short = (v, n = 10) => {
+        let a = Array.from(String(v ?? ""));
+        return esc(a.slice(0, n).join("")) + (a.length > n ? "…" : "");
+      };
+      const pill = (label, cls = "") =>
+        `<span class="badge ${cls}"><span>${esc(label)}</span></span>`;
+      const tags = (values) =>
+        `<div class="tags">${values.map((x) => `<span class="chip">${esc(x)}</span>`).join("")}</div>`;
+      function table(cols, rows) {
+        return `<table><thead><tr>${cols.map(([name, w]) => `<th scope="col" style="width:${w}%">${name}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => "<tr>" + row.map((cell, i) => `<td data-label="${cols[i][0]}"><div>${cell}</div></td>`).join("") + "</tr>").join("")}</tbody></table>`;
+      }
+      // Session boundary and bounded same-origin transport
+      let session, dialogCleanup, attempt;
+      const stale = Symbol();
+      function reset() {
+        if (session) {
+          const s = session;
+          session = null;
+          clearInterval(s.clock);
+          clearTimeout(s.reconnect);
+          s.socket?.close();
+          for (const ctrl of s.requests) ctrl.abort();
+        }
+        closePanel();
+        attempt = null;
+        session = { requests: new Set(), lists: {}, items: {}, active: false };
+        return session;
+      }
+      async function api(path, method = "GET", body, key) {
+        const s = session,
+          ctrl = new AbortController(),
+          timer = setTimeout(() => ctrl.abort(), 15000);
+        s.requests.add(ctrl);
+        try {
+          let res, text;
+          try {
+            res = await fetch(path, {
+              method,
+              credentials: "same-origin",
+              mode: "same-origin",
+              redirect: "error",
+              cache: "no-store",
+              signal: ctrl.signal,
+              headers: {
+                ...(body !== undefined
+                  ? { "Content-Type": "application/json" }
+                  : {}),
+                ...(key ? { "Idempotency-Key": key } : {}),
+              },
+              body: JSON.stringify(body),
+            });
+            if (s !== session) throw stale;
+            if (res.status === 401 && path != "/v1/auth/login") {
+              s.requests.delete(ctrl);
+              const active = s.active;
+              login(active ? "Your session ended. Log in again." : "");
+              const screen = session;
+              if (active) {
+                const timeout = setTimeout(() => ctrl.abort(), 5000);
+                res
+                  .json()
+                  .then((data) => {
+                    if (
+                      session === screen &&
+                      !screen.active &&
+                      data?.error?.message
+                    )
+                      $("#loginError").textContent = data.error.message;
+                  })
+                  .catch(() => {})
+                  .finally(() => clearTimeout(timeout));
+              }
+              throw stale;
+            }
+            text = await res.text();
+          } catch (e) {
+            if (s !== session) throw stale;
+            throw new Error(
+              ctrl.signal.aborted
+                ? "The server took too long to respond. Please try again."
+                : "Could not reach Relay. Check your connection and try again.",
+            );
+          }
+          if (s !== session) throw stale;
+          let data;
+          try {
+            data = JSON.parse(text);
+          } catch {}
+          if (!res.ok)
+            throw new Error(
+              data?.error?.message ||
+                "Relay could not complete the request. Please try again.",
+            );
+          return data ?? {};
+        } finally {
+          clearTimeout(timer);
+          s.requests.delete(ctrl);
+        }
+      }
+      function login(message = "") {
+        reset();
+        root.innerHTML = `<div class="center"><form class="panel login stack">${brand}<div><h1>Log in to Relay</h1><p>Enter your admin password to access the SMS gateway.</p></div><label>Admin password<input required type="password" name="password" autocomplete="current-password"></label><div id="loginError" role="alert" class="error" hidden></div><button class="primary">Log in</button></form></div>`;
+        const form = $("form"),
+          error = $("#loginError"),
+          pwd = form.elements.password;
+        error.textContent = message;
+        error.hidden = !message;
+        pwd.focus();
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          const b = $("button", form);
+          if (b.disabled) return;
+          const done = busy(b, "Logging in…"),
+            password = pwd.value;
+          pwd.value = "";
+          error.hidden = true;
+          try {
+            await api("/v1/auth/login", "POST", { password });
+            shell();
+          } catch (err) {
+            if (err !== stale) {
+              error.hidden = false;
+              error.textContent = err.message;
+              pwd.focus();
+            }
+          } finally {
+            done();
+          }
+        };
+      }
+      async function probe() {
+        reset();
+        root.innerHTML =
+          '<div class="center"><div class="panel pad stack">' +
+          brand +
+          '<div role="status">Connecting to Relay…</div></div></div>';
+        try {
+          const data = await api(urls.devices);
+          shell(data);
+        } catch (e) {
+          if (e !== stale) {
+            const box = $(".panel");
+            $("div[role]", box).textContent = e.message;
+            box.insertAdjacentHTML(
+              "beforeend",
+              button("retry", "Try again", "refresh"),
+            );
+            $("#retry").onclick = probe;
+          }
+        }
+      }
+      function connect(s, delay = 1000) {
+        if (s !== session) return;
+        function later() {
+          if (s === session)
+            s.reconnect = setTimeout(
+              () => connect(s, Math.min(30000, delay * 2)),
+              delay,
+            );
+        }
+        try {
+          const ws = (s.socket = new WebSocket(
+            (location.protocol === "https:" ? "wss:" : "ws:") +
+              "//" +
+              location.host +
+              "/v1/events/ws",
+          ));
+          ws.onopen = () => {
+            delay = 1000;
+          };
+          ws.onmessage = (e) => {
+            if (s !== session) return;
+            let frame;
+            try {
+              frame = JSON.parse(e.data);
+            } catch {
+              return;
+            }
+            if (frame?.type === "message.updated") load("messages");
+          };
+          ws.onclose = later;
+        } catch {
+          later();
+        }
+      }
+      function shell(data) {
+        const s = session;
+        s.active = true;
+        root.innerHTML = `<header><div class="wrap">${brand}<nav aria-label="Gateway">${Object.keys(
+          sections,
+        )
+          .map((k) => button("nav-" + k, sections[k][0], k))
+          .join(
+            "",
+          )}</nav>${button("logout", "Log out", "logout", "ghost")}</div></header><main class="wrap"><div id="banner"></div>
+ ${Object.entries(sections)
+   .map(
+     ([k, [name, sub, action]]) =>
+       `<section hidden id="${k}" aria-labelledby="title-${k}"><div class="heading"><div><h1 id="title-${k}">${k === "send" ? "Send SMS" : name}</h1><p>${sub}</p></div><div class="actions">${["devices", "messages"].includes(k) ? button("refresh-" + k, "Refresh", "refresh") : ""}${action ? button("add-" + k, action, "plus", "primary") : ""}</div></div>${k === "send" ? sendForm : `<div id="error-${k}"></div><div class="panel" id="list-${k}"></div>`}</section>`,
+   )
+   .join("")}</main>`;
+        $("#logout").onclick = async (e) => {
+          const done = busy(e.currentTarget, "Logging out…");
+          try {
+            await api("/v1/auth/logout", "POST", {});
+            login();
+          } catch (err) {
+            if (err !== stale) {
+              login(err.message + " Server logout could not be confirmed.");
+            }
+          } finally {
+            done();
+          }
+        };
+        for (const k in sections) {
+          $("#nav-" + k).onclick = () => navigate(k);
+          const refresh = $("#refresh-" + k);
+          if (refresh) refresh.onclick = () => load(k);
+          const add = $("#add-" + k);
+          if (add) add.onclick = () => (k === "devices" ? pair() : create(k));
+        }
+        $("#sms").onsubmit = send;
+        $("#sms").oninput = () => {
+          attempt = null;
+          $("#submitSMS").innerHTML = icon("send") + "Send SMS";
+        };
+        if (data && Array.isArray(data.items)) render("devices", data.items);
+        navigate("devices");
+        connect(s);
+        s.clock = setInterval(() => {
+          load("messages");
+          for (const el of document.querySelectorAll("[data-last]"))
+            el.textContent = relative(+el.dataset.last);
+        }, 10000);
+      }
+      function navigate(k) {
+        for (const id in sections) {
+          $("#" + id).hidden = id !== k;
+          const b = $("#nav-" + id);
+          if (id === k) b.setAttribute("aria-current", "page");
+          else b.removeAttribute("aria-current");
+        }
+        if (k === "send") {
+          if (!session.items.devices && !session.lists.devices) load("devices");
+          return;
+        }
+        if (!session.lists[k] && (k !== "devices" || !session.items.devices))
+          load(k);
+      }
+      // Serialize reads per list and coalesce bursts of socket updates.
+      async function load(k) {
+        const s = session;
+        if (s.lists[k]) {
+          s.lists[k].again = true;
+          return;
+        }
+        const job = (s.lists[k] = {}),
+          box = $("#list-" + k),
+          refresh = $("#refresh-" + k);
+        if (!s.items[k])
+          box.innerHTML =
+            '<div class="empty" role="status">Loading ' +
+            sections[k][0].toLowerCase() +
+            "…</div>";
+        if (refresh) {
+          refresh.disabled = true;
+          refresh.classList.add("spin");
+          refresh.lastChild.textContent = "Refreshing…";
+        }
+        if (k === "devices" && !s.items[k]) $("#picker").disabled = true;
+        try {
+          const data = await api(urls[k]);
+          if (!Array.isArray(data.items))
+            throw new Error("Could not load the list. Please try again.");
+          if (k === "devices") $("#deviceError").replaceChildren();
+          render(k, data.items);
+          $("#error-" + k).replaceChildren();
+        } catch (e) {
+          if (e === stale) return;
+          if (!s.items[k]) box.innerHTML = "";
+          const show = (node) => {
+            notice(
+              node,
+              e.message +
+                (s.items[k] ? " Showing the last available data." : ""),
+            );
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.textContent = "Retry";
+            retry.onclick = () => load(k);
+            node.firstChild.prepend(retry);
+          };
+          show($("#error-" + k));
+          if (k === "devices") show($("#deviceError"));
+        } finally {
+          if (s === session) {
+            delete s.lists[k];
+            if (refresh) {
+              refresh.disabled = false;
+              refresh.classList.remove("spin");
+              refresh.lastChild.textContent = "Refresh";
+            }
+            if (k === "devices") $("#picker").disabled = false;
+            if (job.again) load(k);
+          }
+        }
+      }
+      const emptyCopy = {
+        devices: [
+          "No devices paired",
+          "Pair an Android phone to start sending and receiving SMS through Relay.",
+        ],
+        messages: [
+          "No messages yet",
+          "Incoming and outgoing messages will appear here.",
+        ],
+        keys: [
+          "No API keys yet",
+          "Create a key to give an application access to Relay.",
+        ],
+        hooks: [
+          "No webhooks yet",
+          "Create a webhook to receive events at your endpoint.",
+        ],
+      };
+      function render(k, items) {
+        const box = $("#list-" + k);
+        session.items[k] = items;
+        if (k === "devices") {
+          const select = $("#picker"),
+            old = select.value;
+          select.replaceChildren(new Option("Any device", ""));
+          for (const d of items)
+            if (d.revoked_at == null)
+              select.add(
+                new Option(d.name + (d.model ? " · " + d.model : ""), d.id),
+              );
+          select.value = old;
+          if (select.selectedIndex < 0) {
+            select.selectedIndex = 0;
+            $("#deviceError").textContent =
+              "The selected device is unavailable. Any device is selected.";
+          }
+        }
+        if (!items.length) {
+          box.innerHTML = `<div class="empty">${k === "devices" ? phoneArt : icon(k, 36)}<h2>${emptyCopy[k][0]}</h2><p>${emptyCopy[k][1]}</p>${sections[k][2] ? button("empty-" + k, sections[k][2], "plus", "primary") : ""}</div>`;
+          if (sections[k][2])
+            $("#empty-" + k).onclick = () =>
+              k === "devices" ? pair() : create(k);
+          return;
+        }
+        if (k === "devices")
+          box.innerHTML = table(
+            [
+              ["Device", 48],
+              ["Status", 27],
+              ["Last seen", 25],
+            ],
+            items.map((d) => {
+              const online = d.online ?? d.online_state === 1;
+              return [
+                `<div class="row device"><span class="symbol">${icon("devices", 23)}</span><div><strong>${esc(d.name)}</strong><small>${esc(d.model)}</small></div></div>`,
+                `<div class="tags">${online ? pill("Online", "ok") : pill("Offline")}${d.revoked_at != null ? pill("Revoked", "bad") : ""}</div>`,
+                d.last_seen_at == null
+                  ? "Never"
+                  : `<details><summary style="font-weight:400" title="${esc(date(d.last_seen_at))}"><span data-last="${Number(d.last_seen_at)}">${relative(d.last_seen_at)}</span></summary><small>${esc(date(d.last_seen_at))}</small></details>`,
+              ];
+            }),
+          );
+        if (k === "messages")
+          box.innerHTML = table(
+            [
+              ["ID", 14],
+              ["To / From", 16],
+              ["State", 13],
+              ["Direction", 12],
+              ["Created", 17],
+              ["Body", 28],
+            ],
+            items.map((m) => [
+              "<code>" + short(m.id, 9) + "</code>",
+              esc(m.direction === "in" ? m.from : m.to),
+              pill(
+                m.state,
+                ["delivered", "sent"].includes(m.state)
+                  ? "ok"
+                  : m.state === "failed"
+                    ? "bad"
+                    : ["pending", "sending", "claimed"].includes(m.state)
+                      ? "wait"
+                      : "",
+              ),
+              `<span class="row">${icon(m.direction, 15)}${m.direction === "in" ? "Inbound" : "Outbound"}</span>`,
+              date(m.created_at),
+              m.body == null
+                ? m.body_hash
+                  ? `<small>Scrubbed · <code>${short(m.body_hash)}</code></small>`
+                  : "—"
+                : short(m.body, 60),
+            ]),
+          );
+        if (k === "keys") {
+          box.innerHTML = table(
+            [
+              ["Name", 21],
+              ["Prefix", 18],
+              ["Scopes", 30],
+              ["Created", 17],
+              ["Access", 14],
+            ],
+            items.map((a, i) => [
+              "<strong>" + esc(a.name) + "</strong>",
+              "<code>" + esc(a.prefix) + "••••</code>",
+              tags(a.scopes),
+              date(a.created_at, true),
+              a.revoked_at != null
+                ? pill("Revoked", "bad")
+                : button("revoke-" + i, "Revoke", "", "danger"),
+            ]),
+          );
+          items.forEach((a, i) => {
+            if (a.revoked_at == null)
+              $("#revoke-" + i).onclick = () => confirmRemoval(k, a);
+          });
+        }
+        if (k === "hooks") renderHooks(box, items);
+      }
+      // Sending. Keep an ambiguous attempt retryable until the operator edits it.
+      const sendForm = `<form id="sms" class="panel pad" style="max-width:680px">
+<fieldset class="stack" id="composer">
+<label>To<input type="tel" name="to" required pattern="[+][1-9][0-9]{1,14}" placeholder="+12125550123" title="Use E.164 format with a plus sign and country code."></label>
+<label>Body<textarea name="body" required rows="6"></textarea></label>
+<div><label>Device <small>(optional)</small><select id="picker"><option value="">Any device</option></select></label><div id="deviceError" class="error" role="status"></div></div>
+<div class="actions end"><button id="submitSMS" class="primary">${icon("send")}Send SMS</button></div>
+</fieldset></form>`;
+      function uuid() {
+        if (crypto.randomUUID) return crypto.randomUUID();
+        const a = crypto.getRandomValues(new Uint8Array(16));
+        a[6] = (a[6] & 15) | 64;
+        a[8] = (a[8] & 63) | 128;
+        return Array.from(
+          a,
+          (n, i) =>
+            ([4, 6, 8, 10].includes(i) ? "-" : "") +
+            n.toString(16).padStart(2, "0"),
+        ).join("");
+      }
+      async function send(e) {
+        e.preventDefault();
+        const form = e.currentTarget,
+          b = $("#submitSMS"),
+          fields = $("#composer");
+        if (fields.disabled) return;
+        const payload = {
+          to: form.elements.to.value,
+          body: form.elements.body.value,
+        };
+        if ($("#picker").value) payload.device_id = $("#picker").value;
+        const fingerprint = JSON.stringify(payload);
+        if (attempt?.fingerprint !== fingerprint)
+          attempt = { fingerprint, key: uuid() };
+        fields.disabled = true;
+        b.textContent = "Sending…";
+        banner("");
+        try {
+          const data = await api("/v1/messages", "POST", payload, attempt.key);
+          attempt = null;
+          form.reset();
+          banner(
+            data.message?.id != null
+              ? "Sent: " + data.message.id + " (" + data.message.state + ")"
+              : "Message submitted.",
+          );
+        } catch (err) {
+          if (err !== stale) banner(err.message, true);
+        } finally {
+          fields.disabled = false;
+          b.innerHTML = icon("send") + (attempt ? "Retry send" : "Send SMS");
+        }
+      }
+      // Native modal focus containment and cleanup
+      function closePanel() {
+        dialogCleanup?.();
+        dialogCleanup = null;
+        if (modal.open) modal.close();
+        modal.replaceChildren();
+      }
+      modal.oncancel = (e) => {
+        e.preventDefault();
+        if (!modal.querySelector("[data-locked]")) closePanel();
+      };
+      function panel(title, html) {
+        closePanel();
+        modal.innerHTML = `<div class="stack"><h2 id="dialogTitle">${title}</h2>${html}</div>`;
+        $("#cancel", modal).onclick = closePanel;
+        modal.showModal();
+      }
+      const cancel = button("cancel", "Cancel");
+      async function pair() {
+        panel(
+          "Pair device",
+          '<div role="status" id="pairStatus">Creating pairing…</div>' + cancel,
+        );
+        const status = $("#pairStatus");
+        let timer,
+          alive = true;
+        dialogCleanup = () => {
+          alive = false;
+          clearTimeout(timer);
+        };
+        try {
+          const data = await api("/v1/pairings", "POST", {});
+          if (!alive) return;
+          let params;
+          try {
+            params = new URL(data.qr_payload).searchParams;
+          } catch {}
+          if (
+            !params ||
+            !data.qr_svg ||
+            !data.pairing_id ||
+            data.sas_code == null
+          )
+            throw new Error(
+              "Pairing details are unavailable. Cancel and try again.",
+            );
+          const manual = [
+            ["Server URL", params.get("server") || location.origin],
+            ["Pairing ID", params.get("pairing_id") || data.pairing_id],
+            ["Pairing secret", params.get("secret")],
+          ];
+          status.insertAdjacentHTML(
+            "beforebegin",
+            `<div>Scan this QR code with Relay on your Android phone.<img class="qr" alt="Device pairing QR code"></div>
+  <div class="verify">Verification code<div class="sas">${esc(String(data.sas_code).padStart(6, "0"))}</div><p>Confirm on the phone only if the codes match.</p></div>`,
+          );
+          $(".qr").src =
+            "data:image/svg+xml;charset=utf-8," +
+            encodeURIComponent(data.qr_svg);
+          status.textContent = "Waiting for the phone to scan…";
+          status.insertAdjacentHTML(
+            "afterend",
+            `<details><summary>Advanced / manual entry</summary><div class="stack">${manual.map(([label, value]) => `<label>${label}<input readonly class="mono" value="${esc(value)}"></label>`).join("")}</div></details>`,
+          );
+          modal
+            .querySelectorAll("input")
+            .forEach((input) => (input.onfocus = () => input.select()));
+          async function poll() {
+            try {
+              const result = await api(
+                "/v1/pairings/" + encodeURIComponent(data.pairing_id),
+              );
+              if (!alive) return;
+              if (result.state === "used") {
+                closePanel();
+                banner("Device paired.");
+                load("devices");
+                return;
+              }
+              if (result.state === "expired") {
+                status.className = "error";
+                status.textContent = "Pairing expired — create a new one.";
+                return;
+              }
+              status.className = "";
+              status.textContent = "Waiting for the phone to scan…";
+            } catch (err) {
+              if (!alive || err === stale) return;
+              status.className = "error";
+              status.textContent = err.message;
+            }
+            timer = setTimeout(poll, 2000);
+          }
+          timer = setTimeout(poll, 2000);
+        } catch (err) {
+          if (alive && err !== stale) {
+            status.className = "error";
+            status.textContent = err.message;
+          }
+        }
+      }
+      const scopes = {
+        "sms:send": "Send SMS messages.",
+        "sms:read": "Read incoming and outgoing messages.",
+        "devices:read": "List paired phones.",
+        "webhooks:manage": "Create, update and delete webhooks.",
+        admin: "Full access, including API keys and device pairing.",
+      };
+      const events = [
+        "message.sent",
+        "message.delivered",
+        "message.failed",
+        "message.expired",
+        "message.unknown",
+        "message.cancelled",
+        "message.received",
+        "device.online",
+        "device.offline",
+        "device.revoked",
+      ];
+      function lock(form, label) {
+        const field = $("fieldset", form),
+          done = busy($("button[type=submit]", form), label);
+        field.disabled = true;
+        form.dataset.locked = "";
+        return () => {
+          field.disabled = false;
+          delete form.dataset.locked;
+          done();
+        };
+      }
+      function create(k) {
+        const key = k === "keys",
+          title = sections[k][2],
+          what = key ? "scopes" : "events";
+        panel(
+          title,
+          `<form autocomplete="off"><fieldset class="stack">
+ ${key ? '<label>Name<input required name="name" pattern=".*\\S.*" title="Enter a name."></label>' : '<label>URL<input required name="url" type="url"></label>'}
+ <fieldset><legend>${key ? "Scopes" : "Events"} <small>Choose at least one</small></legend>
+ <div class="${key ? "" : "choices"}">${(key ? Object.keys(scopes) : events).map((v) => `<label class="choice"><input type="checkbox" name="${what}" value="${v}"><span><code>${v}</code>${key ? "<small>" + scopes[v] + "</small>" : ""}</span></label>`).join("")}</div>
+ <div id="validation" role="alert" class="error"></div></fieldset>
+ ${key ? "" : '<label>Secret <small>(optional)</small><input name="secret" type="password" autocomplete="new-password" minlength="16"><small>Use at least 16 characters or leave blank to generate one.</small></label>'}
+ <div id="actionError"></div><div class="actions end">${cancel}<button type="submit" class="primary">${title}</button></div>
+ </fieldset></form>`,
+        );
+        const form = $("form", modal),
+          validation = $("#validation");
+        form.onchange = () => {
+          validation.textContent = "";
+        };
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          if (form.hasAttribute("data-locked")) return;
+          const fields = new FormData(form),
+            selected = fields.getAll(what);
+          if (!selected.length) {
+            validation.textContent = key
+              ? "Select at least one scope."
+              : "Select at least one event.";
+            $("input[type=checkbox]", form).focus();
+            return;
+          }
+          const payload = key
+            ? { name: fields.get("name").trim(), scopes: selected }
+            : { url: fields.get("url").trim(), events: selected };
+          if (!key && fields.get("secret")) {
+            if (Array.from(fields.get("secret")).length < 16) {
+              notice(
+                $("#actionError"),
+                "Use at least 16 characters for the secret.",
+              );
+              return;
+            }
+            payload.secret = fields.get("secret");
+          }
+          const done = lock(form, "Creating…");
+          try {
+            const data = await api(urls[k], "POST", payload);
+            closePanel();
+            banner(key ? "API key created." : "Webhook created.");
+            if (key && !data.key)
+              banner(
+                "API key created, but no secret was returned. Revoke it and create another key.",
+                true,
+              );
+            const secret = key ? data.key : data.secret;
+            if (secret) showSecret(key ? "API key" : "Webhook secret", secret);
+            load(k);
+          } catch (err) {
+            if (err !== stale) notice($("#actionError"), err.message);
+          } finally {
+            done();
+          }
+        };
+      }
+      function showSecret(label, value) {
+        panel(
+          "Save your " + label.toLowerCase().replace("api", "API"),
+          `<div class="secret"><strong>This is the only time you’ll see this secret.</strong><p>Copy it now and store it somewhere safe.</p></div>
+ <label>${label}<textarea readonly autocomplete="off" class="mono" id="plaintext"></textarea></label>
+ <div role="status" id="copied"></div><div class="actions end">${button("cancel", "Done")}${button("copy", "Copy", "copy", "primary")}</div>`,
+        );
+        const field = $("#plaintext"),
+          status = $("#copied");
+        field.value = value;
+        field.focus();
+        field.select();
+        dialogCleanup = () => {
+          field.value = "";
+        };
+        $("#copy").onclick = async () => {
+          field.focus();
+          field.select();
+          try {
+            if (navigator.clipboard?.writeText)
+              await navigator.clipboard.writeText(field.value);
+            else if (!document.execCommand("copy")) throw Error();
+            status.textContent = "Copied to clipboard.";
+          } catch {
+            status.textContent =
+              "Copy the selected text using your device’s Copy command.";
+          }
+        };
+      }
+      function confirmRemoval(k, item) {
+        const key = k === "keys",
+          verb = key ? "Revoke" : "Delete";
+        panel(
+          key ? "Revoke API key?" : "Delete webhook?",
+          `<form><fieldset class="stack"><div><strong>${esc(key ? item.name : item.url)}</strong><p>${key ? "Applications using this key will lose access." : "Relay will stop sending events to this endpoint."} This cannot be undone.</p></div>
+ <div id="actionError"></div><div class="actions end">${cancel}<button class="solid" type="submit">${verb}</button></div></fieldset></form>`,
+        );
+        const form = $("form", modal);
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          if (form.hasAttribute("data-locked")) return;
+          const done = lock(form, key ? "Revoking…" : "Deleting…");
+          try {
+            await api(urls[k] + "/" + encodeURIComponent(item.id), "DELETE");
+            closePanel();
+            banner(key ? "API key revoked." : "Webhook deleted.");
+            render(
+              k,
+              key
+                ? session.items[k].map((x) =>
+                    x.id === item.id ? { ...x, revoked_at: true } : x,
+                  )
+                : session.items[k].filter((x) => x.id !== item.id),
+            );
+            load(k);
+          } catch (err) {
+            if (err !== stale) notice($("#actionError"), err.message);
+          } finally {
+            done();
+          }
+        };
+      }
+      function renderHooks(box, items) {
+        box.innerHTML = items
+          .map(
+            (h, i) => `<article class="hook">
+ <div class="between"><div><strong>${esc(h.url)}</strong><div><small>Created ${date(h.created_at, true)}</small></div></div>
+ <div class="actions"><button class="switch" role="switch" aria-label="Webhook enabled" aria-checked="${!!h.enabled}">${h.enabled ? "Enabled" : "Disabled"}</button>${button("delete-" + i, "Delete", "", "danger")}</div></div>
+ ${tags(h.events)}<details><summary>Deliveries</summary><div class="history"></div></details></article>`,
+          )
+          .join("");
+        box.querySelectorAll("article").forEach((node, i) => {
+          const h = items[i],
+            path = urls.hooks + "/" + encodeURIComponent(h.id),
+            toggle = $(".switch", node),
+            remove = $(".danger", node),
+            details = $("details", node),
+            history = $(".history", node);
+          remove.onclick = () => confirmRemoval("hooks", h);
+          toggle.onclick = async () => {
+            const enabled = !h.enabled;
+            toggle.disabled = remove.disabled = true;
+            toggle.textContent = "Saving…";
+            try {
+              await api(path, "PATCH", { enabled });
+              h.enabled = enabled;
+              toggle.setAttribute("aria-checked", String(enabled));
+              banner(enabled ? "Webhook enabled." : "Webhook disabled.");
+            } catch (err) {
+              if (err !== stale) banner(err.message, true);
+            } finally {
+              toggle.textContent = h.enabled ? "Enabled" : "Disabled";
+              toggle.disabled = remove.disabled = false;
+            }
+          };
+          details.ontoggle = async () => {
+            if (!details.open || history.dataset.loading) return;
+            history.dataset.loading = "true";
+            history.innerHTML = '<p role="status">Loading deliveries…</p>';
+            try {
+              const { items } = await api(path + "/deliveries?limit=20");
+              if (!Array.isArray(items))
+                throw new Error(
+                  "Could not load deliveries. Close and reopen to retry.",
+                );
+              history.innerHTML = items.length
+                ? table(
+                    [
+                      ["Event", 22],
+                      ["Status", 14],
+                      ["Attempts", 12],
+                      ["Last status", 14],
+                      ["Next attempt", 19],
+                      ["Created", 19],
+                    ],
+                    items.map((d) => [
+                      "<code>" + esc(d.event_type) + "</code>",
+                      esc(d.status),
+                      esc(d.attempts),
+                      esc(d.last_status ?? "—"),
+                      date(d.next_attempt_at),
+                      date(d.created_at),
+                    ]),
+                  )
+                : "<p>No deliveries yet.</p>";
+            } catch (err) {
+              if (err !== stale) notice(history, err.message);
+            } finally {
+              delete history.dataset.loading;
+            }
+          };
+        });
+      }
+      window.addEventListener("pagehide", () => {
+        reset();
+        root.replaceChildren();
+      });
+      window.addEventListener("pageshow", (e) => {
+        if (e.persisted) probe();
+      });
+      probe();
+    </script>
   </body>
 </html>

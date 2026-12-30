@@ -80,7 +80,7 @@ async function loginCookie(env: Env): Promise<string> {
 }
 
 describe("dashboard assets", () => {
-  test("GET / serves Relay html with dashboard CSP, no-cache", async () => {
+  test("GET / serves single-file html with inline script/style and dashboard CSP, no-cache", async () => {
     const env = await setup();
     const res = await call(env, "GET", "/");
     expect(res.status).toBe(200);
@@ -88,13 +88,17 @@ describe("dashboard assets", () => {
     expect(res.headers.get("cache-control") ?? "").toContain("no-cache");
     const csp = res.headers.get("content-security-policy") ?? "";
     expect(csp).toContain("default-src 'self'");
-    expect(csp).toContain("script-src 'self'");
-    expect(csp).toContain("style-src 'self'");
+    expect(csp).toContain("script-src 'unsafe-inline'");
+    expect(csp).toContain("style-src 'unsafe-inline'");
     expect(csp).toContain("connect-src 'self' ws: wss:");
     const html = await res.text();
     expect(html).toContain("Relay");
-    expect(html).toContain("/assets/app.js");
-    expect(html).toContain("/assets/style.css");
+    expect(html).toContain('<div id="root">');
+    expect(html).toContain("<script>");
+    expect(html).not.toContain("<script src=");
+    expect(html).not.toContain('<link rel="stylesheet"');
+    // Inline script drives the real API (login call lives in the file now).
+    expect(html).toContain("/v1/auth/login");
   });
 
   test("GET /login serves same dashboard html", async () => {
@@ -108,23 +112,16 @@ describe("dashboard assets", () => {
     expect(await res.text()).toContain("Relay");
   });
 
-  test("GET /assets/app.js is javascript containing the login call", async () => {
+  test("GET /assets/app.js -> 404 (single-file dashboard, no asset routes)", async () => {
     const env = await setup();
     const res = await call(env, "GET", "/assets/app.js");
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type") ?? "").toContain("javascript");
-    expect(res.headers.get("cache-control") ?? "").toContain("no-cache");
-    const js = await res.text();
-    expect(js).toContain("/v1/auth/login");
-    expect(js.length).toBeLessThan(100_000);
+    expect(res.status).toBe(404);
   });
 
-  test("GET /assets/style.css is css", async () => {
+  test("GET /assets/style.css -> 404 (single-file dashboard, no asset routes)", async () => {
     const env = await setup();
     const res = await call(env, "GET", "/assets/style.css");
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type") ?? "").toContain("text/css");
-    expect((await res.text()).length).toBeGreaterThan(0);
+    expect(res.status).toBe(404);
   });
 
   test("GET /assets traversal attempts -> 404 (route table only, no static serving by path)", async () => {
@@ -177,7 +174,7 @@ describe("dashboard routes excluded from openapi", () => {
         schemas?: Record<string, { properties?: Record<string, unknown> }>;
       };
     };
-    for (const p of ["/", "/login", "/assets/app.js", "/assets/style.css"]) {
+    for (const p of ["/", "/login"]) {
       expect(doc.paths[p], p).toBeUndefined();
     }
     expect(doc.paths["/v1/pairings"]).toBeDefined();

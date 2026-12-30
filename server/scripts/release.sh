@@ -111,20 +111,20 @@ if [ "$health_ok" != "1" ]; then
 fi
 echo "    /healthz 200"
 
-if ! curl -fsS "http://127.0.0.1:$SMOKE_PORT/" | grep -q "Relay"; then
-  echo "boot smoke FAILED: GET / does not contain Relay" >&2
+if ! curl -fsS "http://127.0.0.1:$SMOKE_PORT/" | grep -q "SMS gateway"; then
+  echo "boot smoke FAILED: GET / does not contain SMS gateway" >&2
   cat "$SMOKE_DIR/boot.log" >&2
   exit 1
 fi
-echo "    GET / contains Relay"
+echo "    GET / contains SMS gateway"
 
 APP_JS_CODE="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SMOKE_PORT/assets/app.js")"
-if [ "$APP_JS_CODE" != "200" ]; then
-  echo "boot smoke FAILED: GET /assets/app.js -> $APP_JS_CODE (want 200)" >&2
+if [ "$APP_JS_CODE" != "404" ]; then
+  echo "boot smoke FAILED: GET /assets/app.js -> $APP_JS_CODE (want 404)" >&2
   cat "$SMOKE_DIR/boot.log" >&2
   exit 1
 fi
-echo "    GET /assets/app.js 200"
+echo "    GET /assets/app.js 404"
 
 # SIGTERM must exit 0 (timeout guard: 5s, then FAIL rather than hang).
 kill -TERM "$SMOKE_PID"

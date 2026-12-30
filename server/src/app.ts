@@ -11,11 +11,7 @@ import {
   scalarAssetHandler,
 } from "./routes/openapi.ts";
 import { loginHandler, logoutHandler } from "./routes/auth.ts";
-import {
-  dashboardCssHandler,
-  dashboardHtmlHandler,
-  dashboardJsHandler,
-} from "./routes/dashboard.ts";
+import { dashboardHtmlHandler } from "./routes/dashboard.ts";
 import {
   claimHandler,
   heartbeatHandler,
@@ -106,8 +102,6 @@ export interface RouteDef {
 export const routeTable: readonly RouteDef[] = [
   { method: "GET", pattern: "/", handler: dashboardHtmlHandler },
   { method: "GET", pattern: "/login", handler: dashboardHtmlHandler },
-  { method: "GET", pattern: "/assets/app.js", handler: dashboardJsHandler },
-  { method: "GET", pattern: "/assets/style.css", handler: dashboardCssHandler },
 
   { method: "GET", pattern: "/healthz", handler: healthHandler },
   { method: "GET", pattern: "/openapi.json", handler: openApiHandler },

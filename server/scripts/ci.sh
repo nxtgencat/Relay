@@ -63,12 +63,13 @@ stop_binary
 boot_binary
 echo "compiled binary boot 2 (existing DB, migrator no-op): /healthz ok"
 
-# Dashboard smoke (Task 3): embedded assets must serve from the compiled
-# binary ($bunfs, no dashboard/ folder on disk).
-curl -fsS "http://127.0.0.1:$SMOKE_PORT/" | grep -q "Relay"
-echo "compiled binary dashboard: GET / contains Relay"
-[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SMOKE_PORT/assets/app.js")" = "200" ]
-echo "compiled binary dashboard: GET /assets/app.js 200"
+# Dashboard smoke (Task 3): the single-file dashboard must serve from the
+# compiled binary ($bunfs, no dashboard/ folder on disk); there are no
+# separate /assets/* routes any more.
+curl -fsS "http://127.0.0.1:$SMOKE_PORT/" | grep -q "SMS gateway"
+echo "compiled binary dashboard: GET / contains SMS gateway"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SMOKE_PORT/assets/app.js")" = "404" ]
+echo "compiled binary dashboard: GET /assets/app.js 404"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SMOKE_PORT/docs")" = "200" ]
 echo "compiled binary dashboard: GET /docs still 200"
 stop_binary
