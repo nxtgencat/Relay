@@ -7,6 +7,11 @@ import { configureLogger, getLogger } from "./lib/logger.ts";
 import { createRealtime, type PublishServer } from "./lib/realtime.ts";
 import { bootstrapAccount } from "./services/devices.ts";
 import type { MessageDeps } from "./services/messages.ts";
+import {
+  nightlyBackup,
+  retentionTick,
+  type RetentionDeps,
+} from "./services/retention.ts";
 import { sweeperTick } from "./services/sweeper.ts";
 import { drainDueWebhooks } from "./services/webhook-delivery.ts";
 import { WS_BACKPRESSURE_LIMIT, WS_MAX_PAYLOAD_LENGTH } from "./routes/ws.ts";
@@ -127,6 +132,39 @@ async function main(): Promise<void> {
   tick();
   const sweeperTimer = setInterval(tick, SWEEPER_INTERVAL_MS);
 
+  // Daily retention + backup at 03:17 (in-process Bun.cron). Cron only —
+  // no retention tick at boot (boot already sweeper-ticks above); the 30s
+  // sweeper still purges idempotency rows if cron registration fails.
+  const retentionDeps: RetentionDeps = {
+    db: handle.db,
+    sqlite: handle.sqlite,
+    config,
+    clock: systemClock,
+  };
+  let retentionCron: Bun.CronJob | null = null;
+  try {
+    retentionCron = Bun.cron("17 3 * * *", () => {
+      try {
+        retentionTick(retentionDeps, systemClock.now());
+      } catch (err) {
+        log.error("retention tick failed", {
+          code: err instanceof Error ? err.name : "error",
+        });
+      }
+      try {
+        nightlyBackup(retentionDeps, systemClock.now());
+      } catch (err) {
+        log.error("nightly backup failed", {
+          code: err instanceof Error ? err.name : "error",
+        });
+      }
+    });
+  } catch (err) {
+    log.warning("retention cron registration failed", {
+      code: err instanceof Error ? err.name : "error",
+    });
+  }
+
   let shuttingDown = false;
   const shutdown = (signal: string): void => {
     if (shuttingDown) {
@@ -135,6 +173,11 @@ async function main(): Promise<void> {
     shuttingDown = true;
     log.info("shutting down", { signal });
     clearInterval(sweeperTimer);
+    try {
+      retentionCron?.stop();
+    } catch {
+      // Cron teardown is best-effort during shutdown.
+    }
     void server.stop(false).then(() => {
       closeDb(handle);
       process.exit(0);

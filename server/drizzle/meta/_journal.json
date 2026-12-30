@@ -8,6 +8,13 @@
       "when": 1797773692543,
       "tag": "0000_lethal_cerise",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1798605801257,
+      "tag": "0001_bent_leper_queen",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
 import sql0000LethalCerise from "../../drizzle/0000_lethal_cerise.sql" with { type: "text" };
+import sql0001BentLeperQueen from "../../drizzle/0001_bent_leper_queen.sql" with { type: "text" };
 import journal from "../../drizzle/meta/_journal.json" with { type: "json" };
 
 /**
@@ -21,6 +22,7 @@ import journal from "../../drizzle/meta/_journal.json" with { type: "json" };
  */
 const SQL_BY_TAG: Readonly<Record<string, string>> = {
   "0000_lethal_cerise": sql0000LethalCerise,
+  "0001_bent_leper_queen": sql0001BentLeperQueen,
 };
 
 export interface EmbeddedMigration {

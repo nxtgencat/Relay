@@ -213,6 +213,26 @@ export function deletePairing(db: DbOrTx, id: string): void {
   db.delete(pairings).where(eq(pairings.id, id)).run();
 }
 
+/** Retention purge candidates: finished pairings created before `cutoff`. */
+export function listOldTerminalPairings(
+  db: DbOrTx,
+  cutoff: number,
+  limit: number,
+): PairingRow[] {
+  return db
+    .select()
+    .from(pairings)
+    .where(
+      and(
+        inArray(pairings.state, ["expired", "used"]),
+        lt(pairings.createdAt, cutoff),
+      ),
+    )
+    .orderBy(asc(pairings.createdAt), asc(pairings.id))
+    .limit(limit)
+    .all();
+}
+
 /** Sweeper candidates: open pairings past their TTL, oldest expiry first. */
 export function listExpiredOpenPairings(
   db: DbOrTx,
@@ -249,6 +269,33 @@ export function updateMessage(
     .where(eq(messages.id, id))
     .returning()
     .get();
+}
+
+/**
+ * Retention scrub candidates: terminal messages still carrying a body,
+ * oldest `updated_at` first (the terminal-entry fallback clock).
+ */
+export function listTerminalMessagesWithBody(
+  db: DbOrTx,
+  limit: number,
+): MessageRow[] {
+  return db
+    .select()
+    .from(messages)
+    .where(
+      and(
+        inArray(messages.state, [
+          "delivered",
+          "failed",
+          "expired",
+          "cancelled",
+        ]),
+        isNotNull(messages.body),
+      ),
+    )
+    .orderBy(asc(messages.updatedAt), asc(messages.id))
+    .limit(limit)
+    .all();
 }
 
 /** Sweeper candidates: messages in any of `states`, FIFO (scheduled_at, id). */
@@ -557,6 +604,20 @@ export function insertInboundMessage(
   row: InboundMessageInsert,
 ): InboundMessageRow {
   return db.insert(inboundMessages).values(row).returning().get();
+}
+
+/**
+ * Retention scrub of the inbound system-of-record row: body -> NULL for the
+ * given id (the mirror `messages` row keeps the SHA-256 `body_hash`).
+ * Returns rows updated (0 when the id is an outbound message).
+ */
+export function scrubInboundBody(db: DbOrTx, id: string): number {
+  return db
+    .update(inboundMessages)
+    .set({ body: null })
+    .where(eq(inboundMessages.id, id))
+    .returning()
+    .all().length;
 }
 
 export function getInboundByDedupe(
@@ -959,6 +1020,43 @@ export function listWebhookDeliveries(
     .limit(limit)
     .all();
   return rows.map((r) => r.delivery);
+}
+
+/**
+ * Retention purge, one batch: finished (`delivered`/`dead`) deliveries
+ * created before `cutoff`, oldest first. Pending/claimed rows are always
+ * retained. Returns rows deleted.
+ */
+export function purgeOldWebhookDeliveries(
+  db: DbOrTx,
+  cutoff: number,
+  limit = 1000,
+): number {
+  const rows = db
+    .select({ id: webhookDeliveries.id })
+    .from(webhookDeliveries)
+    .where(
+      and(
+        inArray(webhookDeliveries.status, ["delivered", "dead"]),
+        lt(webhookDeliveries.createdAt, cutoff),
+      ),
+    )
+    .orderBy(asc(webhookDeliveries.createdAt), asc(webhookDeliveries.id))
+    .limit(limit)
+    .all();
+  if (rows.length === 0) {
+    return 0;
+  }
+  return db
+    .delete(webhookDeliveries)
+    .where(
+      inArray(
+        webhookDeliveries.id,
+        rows.map((r) => r.id),
+      ),
+    )
+    .returning()
+    .all().length;
 }
 
 // ----------------------------------------------------------------- settings

@@ -116,7 +116,9 @@ export const inboundMessages = sqliteTable(
       .references(() => devices.id, { onDelete: "restrict" }),
     dedupeKey: text("dedupe_key").notNull(),
     fromAddr: text("from_addr").notNull(),
-    body: text("body").notNull(),
+    // Nullable: the retention scrub sets body -> NULL (the mirror
+    // messages row keeps body_hash; inbound has no hash column).
+    body: text("body"),
     receivedAt: integer("received_at").notNull(),
     createdAt: integer("created_at").notNull(),
   },

@@ -133,7 +133,7 @@ describe("migrations", () => {
     const path = tempDbPath();
     handle = openDb(path);
     const first = runMigrations(handle);
-    expect(first.appliedCount).toBe(1);
+    expect(first.appliedCount).toBe(2);
     expect(first.backupPath).toBeNull();
 
     insertAccount(handle.db, accountRow("acc_keep"));
@@ -144,7 +144,7 @@ describe("migrations", () => {
     const journal = handle.sqlite
       .query('SELECT COUNT(*) AS c FROM "__drizzle_migrations"')
       .get() as { c: number };
-    expect(journal.c).toBe(1);
+    expect(journal.c).toBe(2);
 
     closeDb(handle);
     handle = openDb(path);
@@ -179,7 +179,7 @@ describe("migrations", () => {
     handle = openDb(path);
     h = handle;
     const result = runMigrations(h);
-    expect(result.appliedCount).toBe(1);
+    expect(result.appliedCount).toBe(2);
     expect(result.backupPath).not.toBeNull();
     expect(existsSync(result.backupPath as string)).toBe(true);
 
