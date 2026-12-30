@@ -74,6 +74,33 @@ class HealthViewModelTest {
     }
 
     @Test
+    fun detailResourcesAndArgs() {
+        val rows = evaluateHealth(healthy(), now)
+        assertEquals(
+            app.relay.sms.R.string.hd_credential_pass,
+            rows.single { it.id == HealthCheckId.CREDENTIAL }.detailRes,
+        )
+        assertEquals(
+            app.relay.sms.R.string.hd_heartbeat_age,
+            rows.single { it.id == HealthCheckId.HEARTBEAT }.detailRes,
+        )
+        assertEquals(
+            "1 minute ago",
+            rows.single { it.id == HealthCheckId.HEARTBEAT }.detailArg,
+        )
+        val missing = evaluateHealth(
+            healthy().copy(grantedPermissions = allPerms - "android.permission.SEND_SMS"),
+            now,
+        ).single { it.id == HealthCheckId.PERMISSIONS }
+        assertEquals(app.relay.sms.R.string.hd_permissions_fail, missing.detailRes)
+        assertEquals("1", missing.detailArg)
+        val noHeartbeat = evaluateHealth(healthy().copy(lastHeartbeatAt = null), now)
+            .single { it.id == HealthCheckId.HEARTBEAT }
+        assertEquals(app.relay.sms.R.string.hd_heartbeat_none, noHeartbeat.detailRes)
+        assertEquals(null, noHeartbeat.detailArg)
+    }
+
+    @Test
     fun viewModel_refreshReadsProbesAndFlows() {
         var battery = false
         val cred = MutableStateFlow(true)

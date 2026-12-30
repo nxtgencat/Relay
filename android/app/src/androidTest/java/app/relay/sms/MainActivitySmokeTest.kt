@@ -22,6 +22,6 @@ class MainActivitySmokeTest {
     @Test
     fun appLaunches_showsPairingTitleWhenUnpaired() {
         // Fresh install (pm clear in ci.sh): no credential -> pairing entry.
-        composeRule.onNodeWithText("Pair this phone").assertIsDisplayed()
+        composeRule.onNodeWithText("Pair your phone").assertIsDisplayed()
     }
 }

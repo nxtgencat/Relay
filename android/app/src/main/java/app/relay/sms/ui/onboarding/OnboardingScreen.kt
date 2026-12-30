@@ -11,10 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,6 +25,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.relay.sms.R
+import app.relay.sms.ui.components.LineButton
+import app.relay.sms.ui.components.PillKind
+import app.relay.sms.ui.components.PrimaryButton
+import app.relay.sms.ui.components.RelayCard
+import app.relay.sms.ui.components.RelayCardDivider
+import app.relay.sms.ui.components.SectionCaption
+import app.relay.sms.ui.components.SoftButton
+import app.relay.sms.ui.components.StatusPill
 
 private data class PermissionRowSpec(val permission: String, val titleRes: Int, val bodyRes: Int)
 
@@ -71,28 +76,93 @@ fun OnboardingScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 17.dp)
+            .padding(top = 8.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(stringResource(R.string.onboarding_title), style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.onboarding_intro), style = MaterialTheme.typography.bodyMedium)
-
         Text(
-            stringResource(R.string.onboarding_permissions_title),
-            style = MaterialTheme.typography.titleMedium,
+            stringResource(R.string.onboarding_intro),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        for (row in PERMISSION_ROWS) {
-            PermissionRow(
-                spec = row,
-                granted = row.permission in state.granted,
-                onResult = { viewModel.refresh() },
-            )
+
+        SectionCaption(stringResource(R.string.onboarding_permissions_title))
+        RelayCard {
+            PERMISSION_ROWS.forEachIndexed { index, row ->
+                if (index > 0) RelayCardDivider()
+                PermissionRow(
+                    spec = row,
+                    granted = row.permission in state.granted,
+                    onResult = { viewModel.refresh() },
+                )
+            }
         }
 
-        Text(stringResource(R.string.onboarding_lan_title), style = MaterialTheme.typography.titleMedium)
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.onboarding_lan_body), style = MaterialTheme.typography.bodyMedium)
+        SectionCaption(stringResource(R.string.onboarding_battery_title))
+        RelayCard {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatusPill(
+                    text = stringResource(
+                        if (state.batteryUnrestricted) R.string.onboarding_battery_unrestricted
+                        else R.string.onboarding_battery_restricted
+                    ),
+                    kind = if (state.batteryUnrestricted) PillKind.GOOD else PillKind.WARN,
+                )
+                Text(
+                    stringResource(R.string.onboarding_battery_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!state.batteryUnrestricted) {
+                    SoftButton(
+                        onClick = {
+                            startBatteryExemption(context)
+                            viewModel.refresh()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.onboarding_battery_button)) }
+                }
+            }
+        }
+
+        SectionCaption(stringResource(R.string.onboarding_oem_title))
+        RelayCard {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(oemTitleRes(state.manufacturer, state.brand, oemSpecs.isNotEmpty())), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    stringResource(oemGuideRes(state.manufacturer, state.brand, oemSpecs.isNotEmpty())),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    stringResource(R.string.onboarding_oem_unverified),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (oemSpecs.isEmpty()) {
+                    LineButton(
+                        onClick = { startAppInfo(context) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.onboarding_oem_fallback_button)) }
+                } else {
+                    oemSpecs.forEach { spec ->
+                        LineButton(
+                            onClick = { startOemAutostart(context, spec) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.onboarding_oem_button)) }
+                    }
+                    LineButton(
+                        onClick = { startAppInfo(context) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.onboarding_oem_fallback_button)) }
+                }
+            }
+        }
+
+        SectionCaption(stringResource(R.string.onboarding_lan_title))
+        RelayCard {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -100,7 +170,7 @@ fun OnboardingScreen(
                 ) {
                     Text(
                         stringResource(R.string.onboarding_lan_toggle),
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
                         modifier = Modifier.weight(1f),
                     )
                     Switch(
@@ -113,80 +183,64 @@ fun OnboardingScreen(
                         },
                     )
                 }
-                if (state.lanMode) {
+                Text(
+                    stringResource(R.string.onboarding_lan_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        stringResource(
-                            if (localNetworkGranted) {
-                                R.string.onboarding_lan_granted
-                            } else {
-                                R.string.onboarding_lan_not_granted
-                            },
-                        ),
-                        color = if (localNetworkGranted) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        },
+                        stringResource(R.string.onboarding_access_label),
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    StatusPill(
+                        text = stringResource(
+                            if (localNetworkGranted) R.string.onboarding_lan_granted
+                            else R.string.onboarding_lan_not_granted
+                        ),
+                        kind = if (localNetworkGranted) PillKind.GOOD else PillKind.NEUTRAL,
                     )
                 }
             }
         }
 
-        Text(stringResource(R.string.onboarding_battery_title), style = MaterialTheme.typography.titleMedium)
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.onboarding_battery_body), style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    stringResource(
-                        if (state.batteryUnrestricted) {
-                            R.string.onboarding_battery_unrestricted
-                        } else {
-                            R.string.onboarding_battery_restricted
-                        },
-                    ),
-                    color = if (state.batteryUnrestricted) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                OutlinedButton(
-                    onClick = {
-                        startBatteryExemption(context)
-                        viewModel.refresh()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(stringResource(R.string.onboarding_battery_button)) }
-            }
+        PrimaryButton(onClick = onContinue, enabled = state.canContinue) {
+            Text(stringResource(R.string.onboarding_continue_button))
         }
+    }
+}
 
-        Text(stringResource(R.string.onboarding_oem_title), style = MaterialTheme.typography.titleMedium)
-        Text(stringResource(R.string.onboarding_oem_body), style = MaterialTheme.typography.bodyMedium)
-        if (oemSpecs.isEmpty()) {
-            OutlinedButton(
-                onClick = { startAppInfo(context) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(R.string.onboarding_oem_fallback_button)) }
-        } else {
-            oemSpecs.forEach { spec ->
-                OutlinedButton(
-                    onClick = { startOemAutostart(context, spec) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(stringResource(R.string.onboarding_oem_button)) }
-            }
-            OutlinedButton(
-                onClick = { startAppInfo(context) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(R.string.onboarding_oem_fallback_button)) }
-        }
+/** Manufacturer display name for the autostart card (prototype titles); unknown -> App settings. */
+private fun oemTitleRes(manufacturer: String, brand: String, known: Boolean): Int {
+    if (!known) return R.string.onboarding_oem_fallback_title
+    val haystack = "${manufacturer.lowercase()} ${brand.lowercase()}"
+    return when {
+        "xiaomi" in haystack || "redmi" in haystack || "poco" in haystack -> R.string.onboarding_brand_xiaomi
+        "samsung" in haystack -> R.string.onboarding_brand_samsung
+        "oneplus" in haystack || "oppo" in haystack || "realme" in haystack ||
+            "coloros" in haystack || "oplus" in haystack -> R.string.onboarding_brand_oneplus
+        "vivo" in haystack || "iqoo" in haystack -> R.string.onboarding_brand_vivo
+        "huawei" in haystack || "honor" in haystack -> R.string.onboarding_brand_huawei
+        else -> R.string.onboarding_oem_fallback_title
+    }
+}
 
-        Button(
-            onClick = onContinue,
-            enabled = state.canContinue,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(stringResource(R.string.onboarding_continue_button)) }
+private fun oemGuideRes(manufacturer: String, brand: String, known: Boolean): Int {
+    if (!known) return R.string.onboarding_guide_other
+    val haystack = "${manufacturer.lowercase()} ${brand.lowercase()}"
+    return when {
+        "xiaomi" in haystack || "redmi" in haystack || "poco" in haystack -> R.string.onboarding_guide_xiaomi
+        "samsung" in haystack -> R.string.onboarding_guide_samsung
+        "oneplus" in haystack || "oppo" in haystack || "realme" in haystack ||
+            "coloros" in haystack || "oplus" in haystack -> R.string.onboarding_guide_oneplus
+        "vivo" in haystack || "iqoo" in haystack -> R.string.onboarding_guide_vivo
+        "huawei" in haystack || "honor" in haystack -> R.string.onboarding_guide_huawei
+        else -> R.string.onboarding_guide_other
     }
 }
 
@@ -195,29 +249,24 @@ private fun PermissionRow(spec: PermissionRowSpec, granted: Boolean, onResult: (
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         onResult()
     }
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(spec.titleRes), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(spec.bodyRes),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(spec.titleRes), style = MaterialTheme.typography.titleSmall)
-                Text(stringResource(spec.bodyRes), style = MaterialTheme.typography.bodySmall)
-                Text(
-                    stringResource(if (granted) R.string.onboarding_granted else R.string.onboarding_not_granted),
-                    color = if (granted) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
+            StatusPill(
+                text = stringResource(if (granted) R.string.onboarding_granted else R.string.onboarding_not_granted),
+                kind = if (granted) PillKind.GOOD else PillKind.NEUTRAL,
+            )
             if (!granted) {
-                Button(onClick = { launcher.launch(spec.permission) }) {
+                SoftButton(onClick = { launcher.launch(spec.permission) }) {
                     Text(stringResource(R.string.onboarding_grant_button))
                 }
             }

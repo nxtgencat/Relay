@@ -10,20 +10,28 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,19 +42,42 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.relay.sms.R
 import app.relay.sms.core.PairingPayload
 import app.relay.sms.core.parsePairingPayload
+import app.relay.sms.ui.components.LineButton
+import app.relay.sms.ui.components.NoteButton
+import app.relay.sms.ui.components.NoteCard
+import app.relay.sms.ui.components.PillKind
+import app.relay.sms.ui.components.PrimaryButton
+import app.relay.sms.ui.components.QrScanIcon
+import app.relay.sms.ui.components.RelayBrandHeader
+import app.relay.sms.ui.components.RelayCard
+import app.relay.sms.ui.components.SectionCaption
+import app.relay.sms.ui.components.SoftButton
+import app.relay.sms.ui.theme.RelayFire
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.LuminanceSource
@@ -118,157 +149,282 @@ fun PairingScreen(
         )
     }
 
+    val submitting = state is PairingUiState.Submitting
+    val scanDescription = stringResource(R.string.pairing_scan_title)
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 17.dp)
+            .padding(top = 8.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(stringResource(R.string.pairing_title), style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.pairing_intro), style = MaterialTheme.typography.bodyMedium)
-
         when (val current = state) {
-            is PairingUiState.AwaitingSas -> SasCard(current, onConfirm = { viewModel.confirmSas() })
-            is PairingUiState.Error -> ErrorCard(
-                kind = current.kind,
-                retryable = current.retryable,
-                onRetry = { viewModel.retry() },
-            )
-            else -> Unit
-        }
-
-        if (state is PairingUiState.Submitting) {
-            Text(stringResource(R.string.pairing_submitting), style = MaterialTheme.typography.bodyMedium)
-        }
-
-        if (scanning && cameraGranted) {
-            QrScannerView(
-                onScanned = { raw ->
-                    scanning = false
-                    val parsed = parsePairingPayload(raw)
-                    if (parsed == null) {
-                        viewModel.onPayloadScanned(raw)
-                    } else {
-                        submitPayload(parsed)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(280.dp),
-            )
-            OutlinedButton(onClick = { scanning = false }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.pairing_scan_stop_button))
-            }
-        } else {
-            Text(stringResource(R.string.pairing_camera_rationale), style = MaterialTheme.typography.bodySmall)
-            Button(
-                onClick = {
-                    if (cameraGranted) {
-                        scanning = true
-                    } else {
-                        cameraLauncher.launch(Manifest.permission.CAMERA)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(R.string.pairing_scan_button)) }
-            if (cameraDenied) {
-                Text(
-                    stringResource(R.string.pairing_camera_denied),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(stringResource(R.string.pairing_paste_title), style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(
-            value = serverUrl,
-            onValueChange = { serverUrl = it },
-            label = { Text(stringResource(R.string.pairing_server_label)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = pairingId,
-            onValueChange = { pairingId = it },
-            label = { Text(stringResource(R.string.pairing_id_label)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = secret,
-            onValueChange = { secret = it },
-            label = { Text(stringResource(R.string.pairing_secret_label)) },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Button(
-            onClick = {
-                val server = serverUrl.trim()
-                val id = pairingId.trim()
-                val sec = secret.trim()
-                if (server.isNotEmpty() && id.isNotEmpty() && sec.isNotEmpty() &&
-                    server.startsWith("http://", ignoreCase = true)
-                ) {
-                    pendingHttp = PairingPayload(server, id, sec)
+            is PairingUiState.AwaitingSas -> SasScreen(current, onConfirm = { viewModel.confirmSas() })
+            else -> {
+                if (scanning && cameraGranted) {
+                    Text(stringResource(R.string.pairing_scan_title), style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        stringResource(R.string.pairing_scan_instructions),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ScannerBox(
+                        onScanned = { raw ->
+                            scanning = false
+                            val parsed = parsePairingPayload(raw)
+                            if (parsed == null) {
+                                viewModel.onPayloadScanned(raw)
+                            } else {
+                                submitPayload(parsed)
+                            }
+                        },
+                        contentDescription = scanDescription,
+                    )
+                    LineButton(
+                        onClick = { scanning = false },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.pairing_scan_stop_button)) }
                 } else {
-                    viewModel.submitManual(serverUrl, pairingId, secret)
+                    RelayBrandHeader()
+                    Text(stringResource(R.string.pairing_title), style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        stringResource(R.string.pairing_intro),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    if (current is PairingUiState.Error) {
+                        NoteCard(
+                            title = stringResource(R.string.pairing_failed_title),
+                            body = stringResource(errorStringRes(current.kind)),
+                            kind = PillKind.BAD,
+                        ) {
+                            if (current.retryable) {
+                                NoteButton(onClick = { viewModel.retry() }) {
+                                    Text(stringResource(R.string.pairing_retry_button))
+                                }
+                            }
+                        }
+                    }
+                    if (cameraDenied) {
+                        NoteCard(
+                            title = stringResource(R.string.pairing_camera_denied_title),
+                            body = stringResource(R.string.pairing_camera_denied),
+                            kind = PillKind.WARN,
+                        )
+                    }
+                    if (submitting) {
+                        Text(stringResource(R.string.pairing_submitting), style = MaterialTheme.typography.bodyMedium)
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+
+                    Text(stringResource(R.string.pairing_camera_rationale), style = MaterialTheme.typography.bodySmall)
+                    PrimaryButton(
+                        onClick = {
+                            if (cameraGranted) {
+                                scanning = true
+                            } else {
+                                cameraLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        },
+                        enabled = !submitting,
+                        icon = {
+                            QrScanIcon(modifier = Modifier.size(19.dp), color = MaterialTheme.colorScheme.onPrimary)
+                        },
+                    ) { Text(stringResource(R.string.pairing_scan_button)) }
+
+                    SectionCaption(stringResource(R.string.pairing_paste_title))
+                    RelayCard {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LabeledField(
+                                label = stringResource(R.string.pairing_server_label),
+                                value = serverUrl,
+                                onValueChange = { serverUrl = it },
+                                enabled = !submitting,
+                            )
+                            LabeledField(
+                                label = stringResource(R.string.pairing_id_label),
+                                value = pairingId,
+                                onValueChange = { pairingId = it },
+                                enabled = !submitting,
+                            )
+                            LabeledField(
+                                label = stringResource(R.string.pairing_secret_label),
+                                value = secret,
+                                onValueChange = { secret = it },
+                                enabled = !submitting,
+                                password = true,
+                            )
+                            SoftButton(
+                                onClick = {
+                                    val server = serverUrl.trim()
+                                    val id = pairingId.trim()
+                                    val sec = secret.trim()
+                                    if (server.isNotEmpty() && id.isNotEmpty() && sec.isNotEmpty() &&
+                                        server.startsWith("http://", ignoreCase = true)
+                                    ) {
+                                        pendingHttp = PairingPayload(server, id, sec)
+                                    } else {
+                                        viewModel.submitManual(serverUrl, pairingId, secret)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !submitting,
+                                icon = {
+                                    if (submitting) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Icon(Icons.Filled.Phone, contentDescription = null, modifier = Modifier.size(19.dp))
+                                    }
+                                },
+                            ) {
+                                Text(stringResource(if (submitting) R.string.pairing_busy else R.string.pairing_submit_button))
+                            }
+                        }
+                    }
                 }
-            },
+            }
+        }
+    }
+}
+
+/** Label-above-input field (prototype .field); the secret masks like a password. */
+@Composable
+private fun LabeledField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    enabled: Boolean,
+    password: Boolean = false,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurface)
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            enabled = enabled,
+            singleLine = true,
+            visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(stringResource(R.string.pairing_submit_button)) }
+        )
     }
 }
 
+/** Dark rounded live-preview box with the corner-bracket frame overlay. */
 @Composable
-private fun SasCard(state: PairingUiState.AwaitingSas, onConfirm: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.pairing_sas_title), style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = state.sasCode,
-                style = MaterialTheme.typography.displayMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                stringResource(R.string.pairing_sas_instructions),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            state.error?.let { kind ->
-                Text(
-                    stringResource(errorStringRes(kind)),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+private fun ScannerBox(onScanned: (String) -> Unit, contentDescription: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(280.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .semantics { this.contentDescription = contentDescription },
+    ) {
+        QrScannerView(onScanned = onScanned, modifier = Modifier.fillMaxSize())
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val side = minOf(size.width, size.height) * 0.72f
+            val left = (size.width - side) / 2f
+            val top = (size.height - side) / 2f
+            val leg = side * 0.18f
+            val stroke = 5.dp.toPx()
+            fun corner(x: Float, y: Float, dx: Float, dy: Float) {
+                val path = Path().apply {
+                    moveTo(x + dx * leg, y)
+                    lineTo(x, y)
+                    lineTo(x, y + dy * leg)
+                }
+                drawPath(path, Color.White, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
-            Button(onClick = onConfirm, enabled = !state.submitting, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    stringResource(
-                        if (state.submitting) R.string.pairing_submitting else R.string.pairing_sas_confirm_button,
-                    ),
-                )
-            }
+            corner(left, top, 1f, 1f)
+            corner(left + side, top, -1f, 1f)
+            corner(left, top + side, 1f, -1f)
+            corner(left + side, top + side, -1f, -1f)
+            drawLine(
+                color = Color(0xFFFF7B42),
+                start = Offset(left, top + side / 2f),
+                end = Offset(left + side, top + side / 2f),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
         }
     }
 }
 
 @Composable
-private fun ErrorCard(kind: PairingErrorKind, retryable: Boolean, onRetry: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun SasScreen(state: PairingUiState.AwaitingSas, onConfirm: () -> Unit) {
+    Text(stringResource(R.string.pairing_sas_title), style = MaterialTheme.typography.headlineSmall)
+    Text(
+        stringResource(R.string.pairing_sas_instructions),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    RelayCard {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(28.dp))
+            // Grouped visually ("042 816"); TalkBack hears the plain 6-digit code.
+            val grouped = if (state.sasCode.length == 6) {
+                state.sasCode.substring(0, 3) + " " + state.sasCode.substring(3)
+            } else {
+                state.sasCode
+            }
             Text(
-                stringResource(errorStringRes(kind)),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium,
+                text = grouped,
+                style = MaterialTheme.typography.displayMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp,
+                ),
+                color = RelayFire,
+                modifier = Modifier.semantics { contentDescription = state.sasCode },
             )
+            Text(
+                stringResource(R.string.pairing_sas_caption),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    state.error?.let { kind ->
+        val retryable = kind == PairingErrorKind.NETWORK || kind == PairingErrorKind.SERVER || kind == PairingErrorKind.UNKNOWN
+        NoteCard(
+            title = stringResource(R.string.pairing_failed_title),
+            body = stringResource(errorStringRes(kind)),
+            kind = PillKind.BAD,
+        ) {
             if (retryable) {
-                OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.pairing_retry_button)) }
+                NoteButton(onClick = onConfirm) { Text(stringResource(R.string.pairing_retry_button)) }
             }
         }
     }
+    PrimaryButton(
+        onClick = onConfirm,
+        enabled = !state.submitting,
+        icon = {
+            if (state.submitting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(19.dp))
+            }
+        },
+    ) {
+        Text(stringResource(if (state.submitting) R.string.pairing_confirming else R.string.pairing_sas_confirm_button))
+    }
+    Spacer(Modifier.height(4.dp))
 }
 
 private fun errorStringRes(kind: PairingErrorKind): Int = when (kind) {

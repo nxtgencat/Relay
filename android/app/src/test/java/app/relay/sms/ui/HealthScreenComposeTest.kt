@@ -42,9 +42,9 @@ class HealthScreenComposeTest {
             )
         }
 
-        composeRule.onNodeWithText("Device credential").assertIsDisplayed()
-        composeRule.onNodeWithText("Battery unrestricted").assertIsDisplayed()
-        composeRule.onNodeWithText("Fix").performClick()
+        composeRule.onNodeWithText("Credential").assertIsDisplayed()
+        composeRule.onNodeWithText("Battery").assertIsDisplayed()
+        composeRule.onNodeWithText("Fix battery").performClick()
         assertEquals(HealthCheckId.BATTERY, fixed)
     }
 }

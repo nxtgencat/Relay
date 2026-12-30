@@ -1,11 +1,16 @@
 package app.relay.sms.ui.navigation
 
 import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -14,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.CreationExtras
@@ -29,6 +35,7 @@ import app.relay.sms.connection.work.WorkScheduler
 import app.relay.sms.ui.AndroidOnboardingProbe
 import app.relay.sms.ui.androidDeviceInfo
 import app.relay.sms.ui.grantedRequiredPermissions
+import app.relay.sms.ui.components.RelayBrandHeader
 import app.relay.sms.ui.health.HealthScreen
 import app.relay.sms.ui.health.HealthViewModel
 import app.relay.sms.ui.home.HomeScreen
@@ -98,7 +105,21 @@ fun RelayNav(container: AppContainer, modifier: Modifier = Modifier) {
 
     if (startRoute == null) {
         Box(modifier = rootModifier, contentAlignment = Alignment.Center) {
-            Text(stringResource(R.string.loading))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+            ) {
+                RelayBrandHeader()
+                CircularProgressIndicator(
+                    modifier = Modifier.size(29.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    stringResource(R.string.loading_relay),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         return
     }
@@ -207,6 +228,7 @@ fun RelayNav(container: AppContainer, modifier: Modifier = Modifier) {
                         // Refused background start: periodic pull heals.
                     }
                 },
+                onBack = { navController.popBackStack() },
             )
         }
 
@@ -224,6 +246,7 @@ fun RelayNav(container: AppContainer, modifier: Modifier = Modifier) {
             SettingsScreen(
                 viewModel = settingsVm,
                 onDisconnected = { navController.resetTo(RelayRoutes.PAIRING) },
+                onBack = { navController.popBackStack() },
             )
         }
 
@@ -235,7 +258,7 @@ fun RelayNav(container: AppContainer, modifier: Modifier = Modifier) {
                     uplink = container.uplinkQueueRepository.observe(),
                 )
             })
-            LogScreen(viewModel = logVm)
+            LogScreen(viewModel = logVm, onBack = { navController.popBackStack() })
         }
     }
 }
