@@ -606,15 +606,31 @@ export function insertInboundMessage(
   return db.insert(inboundMessages).values(row).returning().get();
 }
 
+export function getInboundMessage(
+  db: DbOrTx,
+  id: string,
+): InboundMessageRow | undefined {
+  return db
+    .select()
+    .from(inboundMessages)
+    .where(eq(inboundMessages.id, id))
+    .get();
+}
+
 /**
- * Retention scrub of the inbound system-of-record row: body -> NULL for the
+ * Retention scrub of the inbound system-of-record row: body -> NULL and
+ * from_addr -> the masked address (server-store §6 phone masking) for the
  * given id (the mirror `messages` row keeps the SHA-256 `body_hash`).
  * Returns rows updated (0 when the id is an outbound message).
  */
-export function scrubInboundBody(db: DbOrTx, id: string): number {
+export function scrubInboundBody(
+  db: DbOrTx,
+  id: string,
+  maskedFromAddr: string,
+): number {
   return db
     .update(inboundMessages)
-    .set({ body: null })
+    .set({ body: null, fromAddr: maskedFromAddr })
     .where(eq(inboundMessages.id, id))
     .returning()
     .all().length;
@@ -894,12 +910,15 @@ export function getWebhookDelivery(
 
 /**
  * Atomically claim a pending delivery for draining: only a `pending` row
- * transitions, so a second claimer gets `undefined` (delivery lease 5m).
+ * whose next_attempt_at<=now (due revalidation at claim time, so a row
+ * rescheduled after listing cannot be claimed early) transitions, so a
+ * second claimer gets `undefined` (delivery lease 5m).
  */
 export function claimWebhookDelivery(
   db: DbOrTx,
   deliveryId: string,
   leaseExpiresAt: number,
+  now: number = Date.now(),
 ): WebhookDeliveryRow | undefined {
   return db
     .update(webhookDeliveries)
@@ -908,6 +927,7 @@ export function claimWebhookDelivery(
       and(
         eq(webhookDeliveries.id, deliveryId),
         eq(webhookDeliveries.status, "pending"),
+        lte(webhookDeliveries.nextAttemptAt, now),
       ),
     )
     .returning()

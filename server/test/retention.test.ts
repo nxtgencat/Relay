@@ -35,8 +35,10 @@ import { FakeClock } from "../src/lib/clock.ts";
 import { loadConfig, type Config } from "../src/lib/config.ts";
 import { getLogger } from "../src/lib/logger.ts";
 import { newId } from "../src/lib/ids.ts";
+import { toMessageDto } from "../src/services/messages.ts";
 import {
   backupDb,
+  maskPhoneAddress,
   nightlyBackup,
   retentionTick,
   type RetentionDeps,
@@ -281,6 +283,135 @@ describe("retention scrub", () => {
     expect(getMessageRow(env.deps.db, "msg_zero")?.bodyHash).toBe(
       sha256Hex("zero body"),
     );
+  });
+
+  test("scrub loops batches: 501 aged terminals all scrubbed in ONE tick", () => {
+    const env = setup();
+    for (let i = 0; i < 501; i++) {
+      addTerminal(env, `msg_bulk_${i}`, "delivered", NOW - 31 * DAY);
+    }
+    const res = retentionTick(env.deps, NOW);
+    expect(res.scrubbed).toBe(501);
+    const remaining = handle?.sqlite
+      .query("SELECT COUNT(*) AS c FROM messages WHERE body IS NOT NULL")
+      .get() as { c: number };
+    expect(remaining.c).toBe(0);
+    expect(getMessageRow(env.deps.db, "msg_bulk_500")?.body).toBeNull();
+  });
+
+  test("phone masking: scrubbed rows masked (***last4), fresh rows untouched, DTO serializes", () => {
+    expect(maskPhoneAddress("+14155552671")).toBe("***2671");
+    expect(maskPhoneAddress("123")).toBe("***");
+    expect(maskPhoneAddress("1234")).toBe("***1234");
+    const env = setup();
+    // Aged outbound with both addresses; aged inbound mirror+record.
+    insertMessage(
+      env.deps.db,
+      messageRow("msg_mask_out", {
+        toAddr: "+14155552671",
+        fromAddr: "+442071234567",
+        updatedAt: NOW - 31 * DAY,
+      }),
+    );
+    insertMessageEvent(env.deps.db, {
+      id: newId(),
+      messageId: "msg_mask_out",
+      fromState: "sent",
+      toState: "delivered",
+      reason: "test_terminal",
+      at: NOW - 31 * DAY,
+    });
+    insertMessage(
+      env.deps.db,
+      messageRow("msg_mask_short", {
+        toAddr: "123",
+        fromAddr: null,
+        updatedAt: NOW - 31 * DAY,
+      }),
+    );
+    insertMessageEvent(env.deps.db, {
+      id: newId(),
+      messageId: "msg_mask_short",
+      fromState: "sent",
+      toState: "delivered",
+      reason: "test_terminal",
+      at: NOW - 31 * DAY,
+    });
+    // Fresh terminal: phones must NOT be masked.
+    insertMessage(
+      env.deps.db,
+      messageRow("msg_mask_fresh", {
+        toAddr: "+14155552671",
+        updatedAt: NOW - DAY,
+      }),
+    );
+    insertMessageEvent(env.deps.db, {
+      id: newId(),
+      messageId: "msg_mask_fresh",
+      fromState: "sent",
+      toState: "delivered",
+      reason: "test_terminal",
+      at: NOW - DAY,
+    });
+    const entryAt = NOW - 31 * DAY;
+    insertInboundMessage(env.deps.db, {
+      id: "msg_mask_in",
+      accountId: "acc_1",
+      deviceId: "dev_1",
+      dedupeKey: "dedupe-mask",
+      fromAddr: "+14155552671",
+      body: "inbound secret",
+      receivedAt: entryAt,
+      createdAt: entryAt,
+    });
+    insertMessage(
+      env.deps.db,
+      messageRow("msg_mask_in", {
+        direction: "in",
+        toAddr: "",
+        fromAddr: "+14155552671",
+        body: "inbound secret",
+        receivedAt: entryAt,
+        updatedAt: entryAt,
+      }),
+    );
+    insertMessageEvent(env.deps.db, {
+      id: newId(),
+      messageId: "msg_mask_in",
+      fromState: null,
+      toState: "delivered",
+      reason: "received",
+      at: entryAt,
+    });
+
+    const res = retentionTick(env.deps, NOW);
+    expect(res.scrubbed).toBe(3);
+
+    const out = getMessageRow(env.deps.db, "msg_mask_out");
+    expect(out?.body).toBeNull();
+    expect(out?.toAddr).toBe("***2671");
+    expect(out?.fromAddr).toBe("***4567");
+    const dto = toMessageDto(out!);
+    expect(dto.to).toBe("***2671");
+    expect(dto.from).toBe("***4567");
+    expect(dto.body).toBeNull();
+
+    const short = getMessageRow(env.deps.db, "msg_mask_short");
+    expect(short?.toAddr).toBe("***");
+    expect(short?.fromAddr).toBeNull();
+
+    const fresh = getMessageRow(env.deps.db, "msg_mask_fresh");
+    expect(fresh?.body).toBe("secret body");
+    expect(fresh?.toAddr).toBe("+14155552671");
+
+    const mirror = getMessageRow(env.deps.db, "msg_mask_in");
+    expect(mirror?.body).toBeNull();
+    expect(mirror?.fromAddr).toBe("***2671");
+    const inbound = handle?.sqlite
+      .query("SELECT from_addr, body FROM inbound_messages WHERE id = ?")
+      .get("msg_mask_in") as { from_addr: string; body: string | null };
+    expect(inbound.body).toBeNull();
+    expect(inbound.from_addr).toBe("***2671");
   });
 
   test("integrity failure skips the whole tick and never throws", () => {

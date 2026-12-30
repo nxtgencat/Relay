@@ -101,6 +101,23 @@ export function listWebhookDeliveriesForAccount(
   );
 }
 
+/**
+ * Frozen wire signing (wire.md §Webhooks): signed string
+ * `"<unix-seconds>.<rawBody>"`, HMAC-SHA256 hex under the webhook secret
+ * (utf8 bytes when given as a string). Returns the full
+ * `X-Relay-Signature` header value `t=<sec>,v1=<hex>`.
+ */
+export function signWebhookPayload(
+  secret: string | Buffer,
+  timestampSec: number,
+  body: string,
+): string {
+  const v1 = createHmac("sha256", secret)
+    .update(`${timestampSec}.${body}`)
+    .digest("hex");
+  return `t=${timestampSec},v1=${v1}`;
+}
+
 type FetchFn = (input: string, init: BunFetchRequestInit) => Promise<Response>;
 
 function logOf(deps: WebhookDeliveryDeps): Logger {
@@ -300,13 +317,10 @@ async function processClaimed(
 
   const attemptsMade = row.attempts + 1;
   const t = Math.floor(deps.clock.now() / 1000);
-  const v1 = createHmac("sha256", secret)
-    .update(`${t}.${row.payloadJson}`)
-    .digest("hex");
   const headers: Record<string, string> = {
     Host: url.host,
     "Content-Type": "application/json",
-    "X-Relay-Signature": `t=${t},v1=${v1}`,
+    "X-Relay-Signature": signWebhookPayload(secret, t, row.payloadJson),
     "X-Relay-Event": row.eventType,
     "X-Relay-Delivery-Id": row.id,
     "X-Relay-Timestamp": `${t}`,
@@ -422,7 +436,7 @@ export async function drainDueWebhooks(
       let claimed: WebhookDeliveryRow | undefined;
       try {
         claimed =
-          claimWebhookDelivery(deps.db, candidate.id, leaseExpiresAt) ??
+          claimWebhookDelivery(deps.db, candidate.id, leaseExpiresAt, now) ??
           reclaimWebhookDelivery(deps.db, candidate.id, leaseExpiresAt, now);
       } catch (err) {
         log.error("webhook claim failed", {

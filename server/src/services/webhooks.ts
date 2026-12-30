@@ -279,6 +279,17 @@ export function isBlockedAddress(address: string): boolean {
   if (mapped?.[1] !== undefined) {
     return isBlockedAddress(mapped[1]);
   }
+  // Hex IPv4-mapped form (::ffff:7f00:1 == 127.0.0.1): reconstruct the
+  // dotted quad from the two 16-bit groups and classify recursively —
+  // fetch would otherwise connect to the embedded IPv4 address. `bare`
+  // is already lowercased, so this is case-insensitive; leading zeros in
+  // each hextet parse fine via parseInt(..., 16).
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(bare);
+  if (mappedHex?.[1] !== undefined && mappedHex[2] !== undefined) {
+    const hi = Number.parseInt(mappedHex[1], 16);
+    const lo = Number.parseInt(mappedHex[2], 16);
+    return isBlockedAddress(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  }
   const firstHextet = bare.startsWith(":")
     ? 0
     : Number.parseInt(bare.split(":")[0] ?? "0", 16);

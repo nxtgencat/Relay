@@ -109,6 +109,7 @@ async function main(): Promise<void> {
     tls: config.tlsCertFile !== undefined,
   });
 
+  let drainInFlight = false;
   const tick = (): void => {
     try {
       sweeperTick(messageDeps, systemClock.now());
@@ -119,15 +120,24 @@ async function main(): Promise<void> {
     }
     // Webhook drain on the same 30s cadence (accepted simplification vs
     // immediate-on-enqueue); drainDueWebhooks never throws, catch is belt
-    // and braces. Lease claims keep overlapping ticks from double-sending.
-    void drainDueWebhooks(
-      { db: handle.db, config, clock: systemClock },
-      systemClock.now(),
-    ).catch((err: unknown) => {
-      log.error("webhook drain failed", {
-        error: err instanceof Error ? err.message : "unknown error",
-      });
-    });
+    // and braces. Lease claims keep overlapping ticks from double-sending,
+    // and the in-flight guard keeps a slow drain from piling up behind
+    // the interval. Failures log the error name/code only, never messages.
+    if (!drainInFlight) {
+      drainInFlight = true;
+      void drainDueWebhooks(
+        { db: handle.db, config, clock: systemClock },
+        systemClock.now(),
+      )
+        .catch((err: unknown) => {
+          log.error("webhook drain failed", {
+            code: err instanceof Error ? err.name : "error",
+          });
+        })
+        .finally(() => {
+          drainInFlight = false;
+        });
+    }
   };
   tick();
   const sweeperTimer = setInterval(tick, SWEEPER_INTERVAL_MS);

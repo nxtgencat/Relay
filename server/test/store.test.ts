@@ -498,10 +498,18 @@ describe("repos", () => {
     });
     expect(getWebhookDelivery(h.db, "dlv_1")?.status).toBe("pending");
 
-    const claimed = claimWebhookDelivery(h.db, "dlv_1", NOW + 300_000);
+    // Due revalidation: claiming before next_attempt_at (NOW) loses.
+    expect(
+      claimWebhookDelivery(h.db, "dlv_1", NOW + 300_000, NOW - 1),
+    ).toBeUndefined();
+    expect(getWebhookDelivery(h.db, "dlv_1")?.status).toBe("pending");
+
+    const claimed = claimWebhookDelivery(h.db, "dlv_1", NOW + 300_000, NOW);
     expect(claimed?.status).toBe("claimed");
     expect(claimed?.leaseExpiresAt).toBe(NOW + 300_000);
-    expect(claimWebhookDelivery(h.db, "dlv_1", NOW + 300_000)).toBeUndefined();
+    expect(
+      claimWebhookDelivery(h.db, "dlv_1", NOW + 300_000, NOW),
+    ).toBeUndefined();
   });
 
   test("idempotency: update outcome + purge expired", () => {

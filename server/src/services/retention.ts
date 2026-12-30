@@ -8,6 +8,7 @@ import type { Db } from "../db/client.ts";
 import {
   deletePairing,
   deleteSetting,
+  getInboundMessage,
   getMessage as getMessageRow,
   listOldTerminalPairings,
   listTerminalMessagesWithBody,
@@ -24,10 +25,12 @@ import { entryAtFor } from "./messages.ts";
  * Retention tick (EP.retention-tick, daily `Bun.cron` in index.ts — never
  * at boot; boot already sweeper-ticks): integrity quick-check gate, then
  * (1) scrub terminal message bodies at terminal-entry +
- * `config.retentionDays` (body -> NULL, body_hash = SHA-256 hex; the
- * inbound mirror row in `inbound_messages` is scrubbed to NULL in the
- * same tx — it has no hash column, the mirror `messages` row keeps it;
- * queued webhook payload snapshots are never altered), (2) purge
+ * `config.retentionDays` (body -> NULL, body_hash = SHA-256 hex, and
+ * phone addresses masked to `***`+last4 per server-store §6; the inbound
+ * mirror row in `inbound_messages` is scrubbed to NULL with its from_addr
+ * masked in the same tx — it has no hash column, the mirror `messages`
+ * row keeps it; queued webhook payload snapshots are never altered),
+ * (2) purge
  * finished webhook deliveries older than 90d, (3) delete pairings in
  * `expired`/`used` older than 30d together with their
  * `pairing_pending:<id>` settings stash. `retentionTick` never throws:
@@ -37,6 +40,8 @@ import { entryAtFor } from "./messages.ts";
 
 export const DAY_MS = 86_400_000;
 export const SCRUB_BATCH = 500;
+/** Scrub loop cap: at most 20 batches (10k rows) per tick. */
+export const SCRUB_MAX_BATCHES = 20;
 export const DELIVERY_PURGE_BATCH = 1000;
 export const DELIVERY_RETENTION_MS = 90 * DAY_MS;
 export const PAIRING_RETENTION_MS = 30 * DAY_MS;
@@ -68,6 +73,18 @@ export interface RetentionResult {
 export interface BackupResult {
   readonly path: string;
   readonly bytes: number;
+}
+
+/**
+ * Phone masking on scrub (server-store §6): `***` + last 4 chars of the
+ * original address (digits-or-chars), or bare `***` for shorter values.
+ */
+export function maskPhoneAddress(addr: string): string {
+  return addr.length >= 4 ? `***${addr.slice(-4)}` : "***";
+}
+
+function maskNullable(addr: string | null): string | null {
+  return addr === null ? null : maskPhoneAddress(addr);
 }
 
 function logOf(deps: RetentionDeps): Logger {
@@ -137,46 +154,72 @@ export function retentionTick(
     return zero;
   }
 
-  // 1. Scrub terminal bodies past retention (batch 500, per-row tx).
+  // 1. Scrub terminal bodies past retention: batches of 500 (per-row tx)
+  // until a short batch, capped at SCRUB_MAX_BATCHES (20 × 500 = 10k
+  // rows) per tick. A batch that scrubs nothing (e.g. only fresh terminal
+  // rows not yet past retention) also stops the loop — rescanning the
+  // same candidate head cannot make progress this tick.
   let scrubbed = 0;
   try {
     const retentionMs = deps.config.retentionDays * DAY_MS;
-    const candidates = listTerminalMessagesWithBody(deps.db, SCRUB_BATCH);
-    for (const candidate of candidates) {
-      try {
-        const did = deps.db.transaction(
-          (tx) => {
-            const row = getMessageRow(tx, candidate.id);
-            if (
-              row === undefined ||
-              row.body === null ||
-              !TERMINAL_STATES.has(row.state)
-            ) {
-              return false;
-            }
-            const terminalEntryAt =
-              entryAtFor(tx, row.id, row.state) ?? row.updatedAt;
-            if (terminalEntryAt + retentionMs > now) {
-              return false;
-            }
-            const bodyHash = createHash("sha256")
-              .update(row.body, "utf8")
-              .digest("hex");
-            updateMessage(tx, row.id, { body: null, bodyHash });
-            scrubInboundBody(tx, row.id);
-            return true;
-          },
-          { behavior: "immediate" },
-        );
-        if (did) {
-          scrubbed += 1;
+    for (let batchIndex = 0; batchIndex < SCRUB_MAX_BATCHES; batchIndex++) {
+      const candidates = listTerminalMessagesWithBody(deps.db, SCRUB_BATCH);
+      if (candidates.length === 0) {
+        break;
+      }
+      let scrubbedThisBatch = 0;
+      for (const candidate of candidates) {
+        try {
+          const did = deps.db.transaction(
+            (tx) => {
+              const row = getMessageRow(tx, candidate.id);
+              if (
+                row === undefined ||
+                row.body === null ||
+                !TERMINAL_STATES.has(row.state)
+              ) {
+                return false;
+              }
+              const terminalEntryAt =
+                entryAtFor(tx, row.id, row.state) ?? row.updatedAt;
+              if (terminalEntryAt + retentionMs > now) {
+                return false;
+              }
+              const bodyHash = createHash("sha256")
+                .update(row.body, "utf8")
+                .digest("hex");
+              updateMessage(tx, row.id, {
+                body: null,
+                bodyHash,
+                toAddr: maskPhoneAddress(row.toAddr),
+                fromAddr: maskNullable(row.fromAddr),
+              });
+              const inbound = getInboundMessage(tx, row.id);
+              if (inbound !== undefined) {
+                scrubInboundBody(
+                  tx,
+                  row.id,
+                  maskPhoneAddress(inbound.fromAddr),
+                );
+              }
+              return true;
+            },
+            { behavior: "immediate" },
+          );
+          if (did) {
+            scrubbed += 1;
+            scrubbedThisBatch += 1;
+          }
+        } catch (err) {
+          log.error("retention scrub failed", {
+            code: errorCode(err),
+            phase: "scrub",
+            message_id: candidate.id,
+          });
         }
-      } catch (err) {
-        log.error("retention scrub failed", {
-          code: errorCode(err),
-          phase: "scrub",
-          message_id: candidate.id,
-        });
+      }
+      if (candidates.length < SCRUB_BATCH || scrubbedThisBatch === 0) {
+        break;
       }
     }
   } catch (err) {

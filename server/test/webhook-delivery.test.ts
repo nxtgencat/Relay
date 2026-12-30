@@ -17,9 +17,13 @@ import { bootstrapAccount } from "../src/services/devices.ts";
 import { createApiKey } from "../src/services/keys.ts";
 import {
   drainDueWebhooks,
+  signWebhookPayload,
   type WebhookDeliveryDeps,
 } from "../src/services/webhook-delivery.ts";
-import { encryptWebhookSecret } from "../src/services/webhooks.ts";
+import {
+  encryptWebhookSecret,
+  isBlockedAddress,
+} from "../src/services/webhooks.ts";
 
 const NOW = 1_735_689_600_000;
 const ADMIN_PASSWORD = "correct horse battery staple";
@@ -171,6 +175,30 @@ async function drainAt(env: Env, t: number) {
 function expectedSignature(secret: string, t: string, body: string): string {
   return createHmac("sha256", secret).update(`${t}.${body}`).digest("hex");
 }
+
+describe("isBlockedAddress IPv4-mapped IPv6", () => {
+  test("hex mapped forms classified by embedded IPv4", () => {
+    expect(isBlockedAddress("::ffff:7f00:1")).toBe(true); // 127.0.0.1
+    expect(isBlockedAddress("::FFFF:7F00:0001")).toBe(true); // case + leading zeros
+    expect(isBlockedAddress("::ffff:a00:1")).toBe(true); // 10.0.0.1
+    expect(isBlockedAddress("::ffff:808:808")).toBe(false); // 8.8.8.8
+    expect(isBlockedAddress("::ffff:127.0.0.1")).toBe(true); // dotted still blocked
+    expect(isBlockedAddress("::ffff:8.8.8.8")).toBe(false);
+  });
+});
+
+describe("frozen wire signature vector", () => {
+  test("wire.md test vector passes via exported signing helper", () => {
+    const header = signWebhookPayload(
+      "test-secret-0123456789abcdef0123456789ab",
+      1735689600,
+      '{"type":"message.sent","data":{"id":"msg_1"}}',
+    );
+    expect(header).toBe(
+      "t=1735689600,v1=eb2cb597cb2cb7b554a79bd455804ec3caa0c8796c65c16827544e422324828c",
+    );
+  });
+});
 
 // ------------------------------------------------------------------- cases
 
