@@ -58,6 +58,7 @@ SHA: n/a (greenfield) · Full traceability in COVERAGE.md.
 - `API.list-webhooks` — GET /v1/webhooks
 - `API.update-webhook` — PATCH /v1/webhooks/:id
 - `API.delete-webhook` — DELETE /v1/webhooks/:id
+- `API.list-webhook-deliveries` — GET /v1/webhooks/:id/deliveries (no payload field)
 - `API.device-claim` — POST /v1/device/messages/claim
 - `API.device-report` — POST /v1/device/messages/:id/report
 - `API.device-heartbeat` — POST /v1/device/heartbeat

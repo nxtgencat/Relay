@@ -25,6 +25,7 @@ SHA: n/a (greenfield) · Generated from UNIT.protocol schemas; keep in sync (scr
 | `API.list-webhooks` | GET /v1/webhooks | session/admin | webhooks:manage |
 | `API.update-webhook` | PATCH /v1/webhooks/:id | session/admin | webhooks:manage |
 | `API.delete-webhook` | DELETE /v1/webhooks/:id | session/admin | webhooks:manage |
+| `API.list-webhook-deliveries` | GET /v1/webhooks/:id/deliveries | session/admin | webhooks:manage (items exclude payload) |
 | `API.device-claim` | POST /v1/device/messages/claim | device credential | phone |
 | `API.device-report` | POST /v1/device/messages/:id/report | device credential | phone |
 | `API.device-heartbeat` | POST /v1/device/heartbeat | device credential | phone |

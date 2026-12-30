@@ -23,7 +23,7 @@ SHA: n/a (greenfield) · Resolves blind dry-run DOC-BUGs; units/ADRs subordinate
 | `API.device-inbound` | `{dedupe_key,from,body,received_at,subscription_ref}` | 201 `{id,deduplicated:false}`; dup 200 `{id,deduplicated:true}` |
 | `API.device-heartbeat` | `{battery:0..100,sims:[{slot,sub_id,carrier?,number_last4?}],app_version}` | `{server_time,heartbeat_interval_s:60,sms_per_minute}` device-config push |
 | `API.device-rotate` | (device credential auth) `{}` | `{credential}` new; old invalid immediately. Admin rotate (`API.rotate-device-credential`) same effect; phone next 401 → UI "credential rotated — re-pair" |
-| `API.create-pairing` | `{}` admin | `{pairing_id,qr_payload,expires_at,sas_code}` qr_payload=`relay://pair?v=1&server=<urlenc CFG.public_url>&pairing_id=<id>&secret=<b64url 16B>` |
+| `API.create-pairing` | `{}` admin | `{pairing_id,qr_payload,qr_svg,expires_at,sas_code}` qr_payload=`relay://pair?v=1&server=<urlenc CFG.public_url>&pairing_id=<id>&secret=<b64url 16B>`; `qr_svg` = server-rendered uqr SVG of qr_payload (as-built M5; secret hash-only at rest so no standalone qr route) |
 | `API.complete-pairing` | Bearer pairing_secret (one-time); `{device_name,model,android_version,app_version,sims:[...]}` step1 → `{sas_required:true}`; then `POST /v1/pairings/:id/sas-confirm {code}` (phone, secret bearer again) step2 → | 201 `{device_id,credential(rt_dev_…)}`; wrong/expired/used → 401 ERR.pairing-invalid |
 | `API.poll-pairing` | admin | `{state:open|used|expired,device_id?}` |
 | `API.auth-login` | `{password}` | sets `relay_session` cookie HttpOnly, SameSite=Lax, Secure if TLS, 24h; HMAC payload `exp|account_id` key=`CFG.session_secret` |
