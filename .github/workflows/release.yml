@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install server dependencies
+        working-directory: server
+        run: bun install --frozen-lockfile
+      - name: Build release binaries (all targets + host boot smoke)
+        run: bash server/scripts/release.sh "${{ github.ref_name }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-dist
+          path: dist/
+
+  android:
+    needs: server
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+      - name: Fetch server dist artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: server-dist
+          path: dist
+      - name: Warn when signing secrets are absent (unsigned APK)
+        env:
+          RELAY_KEYSTORE_PATH: ${{ secrets.RELAY_KEYSTORE_PATH }}
+        run: |
+          if [ -z "$RELAY_KEYSTORE_PATH" ]; then
+            echo "::warning::RELAY_KEYSTORE_PATH secret absent -- release APK will be UNSIGNED. Configure RELAY_KEYSTORE_PATH / RELAY_KEYSTORE_PASSWORD / RELAY_KEY_ALIAS / RELAY_KEY_PASSWORD secrets to sign."
+          fi
+      - name: Assemble direct release APK
+        working-directory: android
+        env:
+          RELAY_KEYSTORE_PATH: ${{ secrets.RELAY_KEYSTORE_PATH }}
+          RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
+          RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
+          RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleDirectRelease --console=plain
+      - name: Name APK, generate stable.json feed
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          APK_OUT="relay-${VERSION}-direct.apk"
+          cp android/app/build/outputs/apk/direct/release/app-direct-release.apk "$APK_OUT"
+          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${APK_OUT}"
+          bash server/scripts/gen-feed.sh "$GITHUB_REF_NAME" "$APK_OUT" "$APK_URL" > stable.json
+          cat stable.json
+          echo "APK_OUT=$APK_OUT" >> "$GITHUB_ENV"
+      - name: Publish GitHub Release assets
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          files: |
+            dist/*
+            ${{ env.APK_OUT }}
+            stable.json

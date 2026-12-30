@@ -7,3 +7,5 @@ relay-server
 android/.gradle/
 android/**/build/
 data/
+dist/
+relay-server-linux-*

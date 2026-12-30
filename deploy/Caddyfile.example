@@ -1,0 +1,24 @@
+# Relay behind Caddy: automatic HTTPS (Caddy obtains/renews the cert).
+# Replace relay.example.com with your public hostname (DNS must point at
+# this host). The relay binary listens plain HTTP on 127.0.0.1:8080
+# (PORT/HOST env) behind the proxy; do NOT set RELAY_LAN_MODE=true here --
+# terminate TLS at Caddy and keep RELAY_ADMIN_PASSWORD set on the server.
+#
+# Health probes: /healthz is passed through to the server like any other
+# route (see the @healthz handle below) so external uptime checks and
+# `curl https://relay.example.com/healthz` keep working through TLS.
+
+relay.example.com {
+	# Automatic HTTPS is the Caddy default for a public hostname; uncomment
+	# only for a custom CA / internal-only deployment:
+	# tls internal
+
+	@healthz path /healthz
+	handle @healthz {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:8080
+	}
+}

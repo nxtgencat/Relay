@@ -1,0 +1,30 @@
+# Relay server systemd unit (M6 Task 1).
+# Install: copy dist/relay-server-bun-linux-x64 (or -arm64) to
+# /opt/relay/relay-server, this unit to /etc/systemd/system/relay.service,
+# create user `relay` with home/state in /var/lib/relay, put env (at
+# minimum RELAY_ADMIN_PASSWORD, or RELAY_LAN_MODE=true on a trusted LAN)
+# in /var/lib/relay/relay.env (mode 0600, owned by relay), then:
+#   systemctl daemon-reload && systemctl enable --now relay
+[Unit]
+Description=Relay SMS gateway server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=relay
+WorkingDirectory=/var/lib/relay
+EnvironmentFile=/var/lib/relay/relay.env
+ExecStart=/opt/relay/relay-server
+Restart=on-failure
+RestartSec=2
+
+# Hardening: the binary needs no privileges and writes only its state dir.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/relay
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
