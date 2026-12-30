@@ -97,6 +97,7 @@ class AppUpdaterTest {
         installer: FakeInstaller,
         feedUrl: String = "https://github.com/nxtgencat/relay/releases/download/v0.2.0/stable.json",
         currentVersionCode: Long = 1,
+        onCheckTimestamp: suspend (Long) -> Unit = {},
     ): AppUpdater = AppUpdater(
         feedUrl = feedUrl,
         currentVersionCode = currentVersionCode,
@@ -105,6 +106,7 @@ class AppUpdaterTest {
         installer = installer,
         clock = { 1_000L },
         dispatcher = Dispatchers.Unconfined,
+        onCheckTimestamp = onCheckTimestamp,
     )
 
     private fun recordStates(updater: AppUpdater): Pair<MutableList<UpdateUiState>, Job> {
@@ -160,6 +162,28 @@ class AppUpdaterTest {
         updater.checkNow()
         assertEquals(UpdateUiState.Failed(FailCode.DISABLED), updater.state.value)
         assertEquals(0, fetcher.fetchCalls)
+    }
+
+    @Test
+    fun checkNow_emptyFeedUrl_stampsLastCheckTimestamp() = runBlocking {
+        val stamps = mutableListOf<Long>()
+        val updater = updater(
+            FakeFetcher({ feedJson() }, artifact),
+            FakeInstaller(),
+            feedUrl = "",
+            onCheckTimestamp = { stamps += it },
+        )
+        updater.checkNow()
+        assertEquals(UpdateUiState.Failed(FailCode.DISABLED), updater.state.value)
+        assertEquals(listOf(1_000L), stamps)
+    }
+
+    @Test
+    fun checkNow_feedTooLarge_feedInvalid() = runBlocking {
+        val fetcher = FakeFetcher({ feedJson() }, artifact, feedError = FeedTooLargeException())
+        val updater = updater(fetcher, FakeInstaller())
+        updater.checkNow()
+        assertEquals(UpdateUiState.Failed(FailCode.FEED_INVALID), updater.state.value)
     }
 
     @Test

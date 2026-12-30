@@ -72,6 +72,9 @@ val APK_URL_REGEX: Regex =
 val SHA256_REGEX: Regex = Regex("""^[0-9a-f]{64}$""")
 
 const val MAX_APK_BYTES: Long = 100L * 1024 * 1024
+
+/** Feed JSON cap: a legitimate stable.json is a few hundred bytes; anything over 256KB is not a feed. */
+const val MAX_FEED_BYTES: Int = 256 * 1024
 const val UPDATE_CHECK_INTERVAL_MS: Long = 24L * 60 * 60 * 1000
 
 /**

@@ -36,6 +36,31 @@ if ! [[ "$APK_URL" =~ ^https://github\.com/[^/]+/[^/]+/releases/download/[^/]+/[
   exit 1
 fi
 
+# The <tag> segment of the download URL must equal the release tag, else the
+# published feed would point at a different release than this tag claims.
+URL_TAG="$(printf '%s' "$APK_URL" | sed -nE 's#^https://github\.com/[^/]+/[^/]+/releases/download/([^/]+)/[^/]+\.apk$#\1#p')"
+if [ "$URL_TAG" != "$TAG" ]; then
+  echo "gen-feed: apk-url tag segment '$URL_TAG' does not match tag '$TAG': $APK_URL" >&2
+  exit 1
+fi
+
+# JSON-escape a raw string, printing a JSON string literal (with quotes).
+# Fallback chain python3 -> bun -> jq; fail loud if none is available so we
+# never emit malformed JSON (e.g. a tag containing a quote or backslash).
+json_escape() {
+  local value="$1"
+  if command -v python3 >/dev/null 2>&1; then
+    JSON_ESCAPE_INPUT="$value" python3 -c 'import json, os, sys; sys.stdout.write(json.dumps(os.environ["JSON_ESCAPE_INPUT"], ensure_ascii=False))'
+  elif command -v bun >/dev/null 2>&1; then
+    JSON_ESCAPE_INPUT="$value" bun -e 'process.stdout.write(JSON.stringify(process.env.JSON_ESCAPE_INPUT ?? ""))'
+  elif command -v jq >/dev/null 2>&1; then
+    jq -cn --arg s "$value" '$s'
+  else
+    echo "gen-feed: need python3, bun, or jq to JSON-escape feed values" >&2
+    return 1
+  fi
+}
+
 # versionCode: env override first, else parse defaultConfig in build.gradle.kts.
 VERSION_CODE="${VERSION_CODE:-}"
 if [ -z "$VERSION_CODE" ]; then
@@ -74,5 +99,13 @@ else
 fi
 SIZE_BYTES="$(wc -c <"$APK_PATH" | tr -d ' ')"
 
-printf '{"version_code":%s,"version_name":"%s","apk_url":"%s","sha256":"%s","size_bytes":%s}\n' \
-  "$VERSION_CODE" "$VERSION_NAME" "$APK_URL" "$SHA256" "$SIZE_BYTES"
+if ! [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "gen-feed: sha256sum output is not 64 lowercase hex chars: '$SHA256'" >&2
+  exit 1
+fi
+
+VERSION_NAME_JSON="$(json_escape "$VERSION_NAME")" || exit 1
+APK_URL_JSON="$(json_escape "$APK_URL")" || exit 1
+
+printf '{"version_code":%s,"version_name":%s,"apk_url":%s,"sha256":"%s","size_bytes":%s}\n' \
+  "$VERSION_CODE" "$VERSION_NAME_JSON" "$APK_URL_JSON" "$SHA256" "$SIZE_BYTES"

@@ -9,3 +9,5 @@ android/**/build/
 data/
 dist/
 relay-server-linux-*
+relay.env
+.env

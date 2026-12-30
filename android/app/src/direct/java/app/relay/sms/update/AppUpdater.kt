@@ -23,6 +23,9 @@ interface UpdateFeedFetcher {
     suspend fun openStream(url: String): InputStream
 }
 
+/** Feed body exceeded [MAX_FEED_BYTES]; [AppUpdater] maps this to `Failed(FEED_INVALID)`, not NETWORK. */
+class FeedTooLargeException(message: String = "feed exceeds size cap") : IOException(message)
+
 /**
  * Installer seam for [AppUpdater]. Production is PackageInstaller:
  * [install] commits the session and returns once committed — the terminal
@@ -64,7 +67,9 @@ private fun ByteArray.toHex(): String =
  *
  * A blank [feedUrl] (no `-Prelay.feedUrl` at build time) starts in
  * `Failed(DISABLED)` and never touches the network; the Settings UI hides
- * the row in that state.
+ * the row in that state. A DISABLED short-circuit still stamps
+ * `last_update_check_at` (via [onCheckTimestamp]) so auto-check throttling
+ * sees the attempt.
  */
 class AppUpdater(
     private val feedUrl: String,
@@ -93,6 +98,7 @@ class AppUpdater(
 
     private suspend fun checkNowLocked() {
         if (feedUrl.isBlank()) {
+            recordCheck()
             _state.value = UpdateUiState.Failed(FailCode.DISABLED)
             return
         }
@@ -131,6 +137,10 @@ class AppUpdater(
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FeedTooLargeException) {
+            recordCheck()
+            availableFeed = null
+            _state.value = UpdateUiState.Failed(FailCode.FEED_INVALID)
         } catch (e: Exception) {
             recordCheck()
             availableFeed = null
@@ -144,6 +154,7 @@ class AppUpdater(
 
     private suspend fun downloadAndInstallLocked() {
         if (feedUrl.isBlank()) {
+            recordCheck()
             _state.value = UpdateUiState.Failed(FailCode.DISABLED)
             return
         }

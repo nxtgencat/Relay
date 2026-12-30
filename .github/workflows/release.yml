@@ -49,6 +49,19 @@ jobs:
           if [ -z "$RELAY_KEYSTORE_PATH" ]; then
             echo "::warning::RELAY_KEYSTORE_PATH secret absent -- release APK will be UNSIGNED. Configure RELAY_KEYSTORE_PATH / RELAY_KEYSTORE_PASSWORD / RELAY_KEY_ALIAS / RELAY_KEY_PASSWORD secrets to sign."
           fi
+      - name: Derive release version from tag
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag '$TAG' does not match ^v[0-9]+\.[0-9]+\.[0-9]+$ — refusing to build a release APK"
+            exit 1
+          fi
+          VERSION_NAME="${TAG#v}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION_NAME"
+          VERSION_CODE=$((10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH))
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "release tag=$TAG versionCode=$VERSION_CODE versionName=$VERSION_NAME"
       - name: Assemble direct release APK
         working-directory: android
         env:
@@ -56,8 +69,10 @@ jobs:
           RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
           RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
           RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleDirectRelease --console=plain
+        run: ./gradlew :app:assembleDirectRelease -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME" -Prelay.feedUrl=https://github.com/${{ github.repository }}/releases/latest/download/stable.json --console=plain
       - name: Name APK, generate stable.json feed (signed builds only)
+        env:
+          VERSION_CODE: ${{ env.VERSION_CODE }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           APK_SRC="$(ls android/app/build/outputs/apk/direct/release/app-direct-release*.apk 2>/dev/null | head -1 || true)"

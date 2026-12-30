@@ -1,4 +1,4 @@
-# Relay — Architecture (Phase 1 design, awaiting approval)
+# Relay — Architecture (as-built through M6; see Status in README.md)
 
 Working title **Relay** retained (no better name found; trademark check [UNVERIFIED] open Q4).
 Full rebuild-grade blueprint: [`blueprint/INDEX.md`](blueprint/INDEX.md) · Evidence notes: `blueprint/.cache/research-*.md` (SHA-pinned, see `blueprint/META.md`).

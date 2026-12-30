@@ -57,6 +57,16 @@
             <p>Scan this QR code with the Relay app:</p>
             <img id="qr-img" alt="Pairing QR code" width="220" height="220" />
             <p>SAS code: <code id="sas-code"></code></p>
+            <details id="pair-manual">
+              <summary>Advanced / manual entry</summary>
+              <p>
+                Paste these into the app's “Paste pairing details” fields if
+                scanning fails: Server URL
+                <code id="pair-manual-server"></code>, Pairing ID
+                <code id="pair-manual-id"></code>, Pairing secret
+                <code id="pair-manual-secret"></code>
+              </p>
+            </details>
             <p id="pair-status"></p>
             <button id="pair-cancel" type="button">Cancel</button>
           </div>

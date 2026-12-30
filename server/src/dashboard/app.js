@@ -262,6 +262,30 @@ async function startPairing() {
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.qr_svg)}`;
   }
   sas.textContent = typeof data.sas_code === "string" ? data.sas_code : "";
+  // Paste fallback (no new API): the one-time secret is only in the QR
+  // payload query string (`relay://pair?v=1&server=…&pairing_id=…&secret=…`);
+  // extract it and show the three values the phone's manual-entry fields ask
+  // for (Server URL falls back to this dashboard origin when no public URL
+  // is configured, so the payload's server param is empty).
+  const qrQuery =
+    typeof data.qr_payload === "string"
+      ? (data.qr_payload.split("?")[1] ?? "")
+      : "";
+  const qrParams = new URLSearchParams(qrQuery);
+  const manualServerEl = document.getElementById("pair-manual-server");
+  const manualIdEl = document.getElementById("pair-manual-id");
+  const manualSecretEl = document.getElementById("pair-manual-secret");
+  if (manualServerEl !== null) {
+    manualServerEl.textContent =
+      qrParams.get("server") || window.location.origin;
+  }
+  if (manualIdEl !== null) {
+    manualIdEl.textContent =
+      typeof data.pairing_id === "string" ? data.pairing_id : "";
+  }
+  if (manualSecretEl !== null) {
+    manualSecretEl.textContent = qrParams.get("secret") ?? "";
+  }
   status.textContent = "Waiting for the phone to scan the QR code…";
   panel.hidden = false;
   const pairingId = data.pairing_id;

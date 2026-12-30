@@ -1,5 +1,6 @@
 package app.relay.sms.update
 
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
@@ -24,7 +25,22 @@ class OkHttpUpdateFetcher(
         val response = newCall(feedClient, url)
         response.use { resp ->
             val body = resp.body ?: throw IOException("empty feed body")
-            body.bytes()
+            // Streamed, capped read: never buffer an unbounded feed body.
+            // Over [MAX_FEED_BYTES] aborts as FeedTooLargeException, which
+            // AppUpdater maps to Failed(FEED_INVALID) (not NETWORK).
+            body.byteStream().use { input ->
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var total = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > MAX_FEED_BYTES) throw FeedTooLargeException()
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray()
+            }
         }
     }
 
