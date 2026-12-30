@@ -77,3 +77,8 @@ stop_binary
 # delivered lifecycle in-process over the real HTTP handlers. Exits 0.
 bun run scripts/smoke-fake-phone.ts
 echo "fake-phone smoke: pairing/send/claim/report/delivered ok"
+
+# Webhook smoke (M5 Task 4): loopback receiver + explicit drain poll proves
+# signed message.sent delivery over real HTTP. Loopback only, no env gate.
+bun run scripts/smoke-webhook.ts
+echo "webhook smoke: signed message.sent delivery ok"

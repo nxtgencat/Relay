@@ -127,6 +127,14 @@ describe("dashboard assets", () => {
     expect((await res.text()).length).toBeGreaterThan(0);
   });
 
+  test("GET /assets traversal attempts -> 404 (route table only, no static serving by path)", async () => {
+    const env = await setup();
+    const encoded = await call(env, "GET", "/assets/%2e%2e%2fapp.js");
+    expect(encoded.status).toBe(404);
+    const plain = await call(env, "GET", "/assets/../app.js");
+    expect(plain.status).toBe(404);
+  });
+
   test("unauthenticated /v1/devices still 401 (no god mode)", async () => {
     const env = await setup();
     const res = await call(env, "GET", "/v1/devices");
